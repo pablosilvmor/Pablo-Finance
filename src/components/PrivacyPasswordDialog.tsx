@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { X, Delete, ShieldCheck, KeyRound, Eye, ArrowLeft, Loader2, CheckCircle2, Mail } from 'lucide-react';
+import { X, Delete, ShieldCheck, KeyRound, Eye, ArrowLeft, Loader2, CheckCircle2, Mail, HelpCircle, ChevronRight, Sparkles } from 'lucide-react';
 import { toast } from 'sonner';
 import { GoogleAuthProvider, reauthenticateWithPopup } from 'firebase/auth';
 
@@ -47,7 +47,8 @@ const getPasswordClue = (pwd: string) => {
 export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: PrivacyPasswordDialogProps) => {
   const { userSettings, updateUserSettings } = useAppStore();
   const [password, setPassword] = useState('');
-  const [mode, setMode] = useState<'unlock' | 'reset_current' | 'reset_new' | 'forgot'>('unlock');
+  const [mode, setMode] = useState<'unlock' | 'reset_current' | 'reset_new' | 'forgot' | 'help'>('unlock');
+  const [helpStep, setHelpStep] = useState<number>(0);
   const [isVerifyingIdentity, setIsVerifyingIdentity] = useState(false);
   const [identityVerified, setIdentityVerified] = useState(false);
   const [showEmailFallback, setShowEmailFallback] = useState(false);
@@ -56,7 +57,7 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
   const currentStoredPassword = userSettings.privacyPassword || '0000';
 
   const handleNumberClick = (num: string) => {
-    if (mode === 'forgot') return;
+    if (mode === 'forgot' || mode === 'help') return;
     if (password.length < 4) {
       const nextPassword = password + num;
       setPassword(nextPassword);
@@ -159,7 +160,7 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
   };
 
   const handleDelete = () => {
-    if (mode === 'forgot') return;
+    if (mode === 'forgot' || mode === 'help') return;
     setPassword(prev => prev.slice(0, -1));
   };
 
@@ -167,6 +168,7 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
     if (!open) {
       setPassword('');
       setMode('unlock');
+      setHelpStep(0);
       setIdentityVerified(false);
       setShowEmailFallback(false);
       setEmailInput('');
@@ -175,7 +177,7 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
     }
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (mode === 'forgot') return;
+      if (mode === 'forgot' || mode === 'help') return;
       if (e.key >= '0' && e.key <= '9') {
         handleNumberClick(e.key);
       } else if (e.key === 'Backspace') {
@@ -196,7 +198,13 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
               className="w-16 h-16 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 hover:bg-purple-200 dark:hover:bg-purple-900/50 transition-colors"
               onClick={() => onOpenChange(false)}
             >
-              {mode === 'forgot' ? <KeyRound className="w-8 h-8" /> : <X className="w-8 h-8" />}
+              {mode === 'forgot' ? (
+                <KeyRound className="w-8 h-8" />
+              ) : mode === 'help' ? (
+                <HelpCircle className="w-8 h-8" />
+              ) : (
+                <X className="w-8 h-8" />
+              )}
             </button>
             <div className="text-center">
               <DialogTitle className="text-xl font-bold">
@@ -206,7 +214,9 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
                     ? 'Senha Atual'
                     : mode === 'reset_new'
                       ? 'Nova Senha'
-                      : 'Recuperar Senha'}
+                      : mode === 'help'
+                        ? 'Como funciona a senha?'
+                        : 'Recuperar Senha'}
               </DialogTitle>
               <p className="text-sm text-zinc-400 mt-1">
                 {mode === 'unlock'
@@ -215,14 +225,151 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
                     ? 'Confirme sua senha atual'
                     : mode === 'reset_new'
                       ? 'Escolha uma nova senha de 4 dígitos'
-                      : identityVerified
-                        ? 'Identidade verificada com segurança'
-                        : 'Confirme sua identidade para lembrar ou redefinir'}
+                      : mode === 'help'
+                        ? 'Guia rápido para novos usuários'
+                        : identityVerified
+                          ? 'Identidade verificada com segurança'
+                          : 'Confirme sua identidade para lembrar ou redefinir'}
               </p>
             </div>
           </div>
 
-          {mode === 'forgot' ? (
+          {mode === 'help' ? (
+            <div className="space-y-4">
+              <div className="flex items-center gap-1.5">
+                {[0, 1, 2].map((step) => (
+                  <button
+                    key={step}
+                    type="button"
+                    onClick={() => setHelpStep(step)}
+                    className={`flex-1 h-1.5 rounded-full transition-all ${
+                      helpStep === step ? 'bg-purple-500' : 'bg-zinc-700 hover:bg-zinc-600'
+                    }`}
+                    aria-label={`Passo ${step + 1}`}
+                  />
+                ))}
+              </div>
+
+              <div className="flex justify-between gap-1 text-[11px] font-medium">
+                {[
+                  { label: '1. Senha padrão' },
+                  { label: '2. Na prática' },
+                  { label: '3. Personalizar' },
+                ].map((tab, idx) => (
+                  <button
+                    key={tab.label}
+                    type="button"
+                    onClick={() => setHelpStep(idx)}
+                    className={`flex-1 py-1.5 px-2 rounded-xl transition-colors ${
+                      helpStep === idx
+                        ? 'bg-purple-600/20 text-purple-300 border border-purple-500/40'
+                        : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-800/60'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {helpStep === 0 && (
+                <div className="p-4 rounded-2xl bg-zinc-800/75 border border-zinc-700/70 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-purple-400 uppercase tracking-wider">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    Já existe uma senha padrão
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    Quando uma nova conta é criada no Dindin, o sistema <strong className="text-white">não solicita cadastro prévio</strong> de senha. Os valores já iniciam visíveis e a senha padrão vem configurada automaticamente no seu perfil:
+                  </p>
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {['0', '0', '0', '0'].map((digit, i) => (
+                      <div
+                        key={i}
+                        className="w-9 h-10 rounded-xl bg-zinc-900 border border-purple-500/40 flex items-center justify-center text-lg font-bold text-purple-300"
+                      >
+                        {digit}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {helpStep === 1 && (
+                <div className="p-4 rounded-2xl bg-zinc-800/75 border border-zinc-700/70 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-purple-400 uppercase tracking-wider">
+                    <Eye className="w-4 h-4 shrink-0" />
+                    Como funciona na prática
+                  </div>
+                  <ul className="space-y-2 text-xs text-zinc-300 leading-relaxed">
+                    <li className="flex items-start gap-2">
+                      <span className="w-4 h-4 rounded-full bg-purple-600/30 text-purple-300 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">1</span>
+                      <span>Ao clicar no ícone de <strong className="text-white">olho</strong> para ocultar valores e clicar novamente em <strong className="text-white">Mostrar Valores</strong>, esta janela será aberta.</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <span className="w-4 h-4 rounded-full bg-purple-600/30 text-purple-300 flex items-center justify-center text-[10px] font-bold shrink-0 mt-0.5">2</span>
+                      <span>No primeiro uso, basta digitar <strong className="text-purple-300">0000</strong> para exibir os valores normalmente.</span>
+                    </li>
+                  </ul>
+                </div>
+              )}
+
+              {helpStep === 2 && (
+                <div className="p-4 rounded-2xl bg-zinc-800/75 border border-zinc-700/70 space-y-2.5">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-purple-400 uppercase tracking-wider">
+                    <KeyRound className="w-4 h-4 shrink-0" />
+                    Como personalizar ou recuperar
+                  </div>
+                  <p className="text-xs text-zinc-300 leading-relaxed">
+                    Para trocar a senha padrão por uma de sua preferência:
+                  </p>
+                  <ul className="space-y-1.5 text-xs text-zinc-300 leading-relaxed">
+                    <li>• Clique em <strong className="text-purple-300">Redefinir Senha</strong> nesta janela, informe <strong className="text-white">0000</strong> como senha atual e escolha 4 novos dígitos.</li>
+                    <li>• Ou redefina através de <strong className="text-white">Esqueci a Senha</strong> / <strong className="text-white">Perfil do Usuário</strong>.</li>
+                  </ul>
+                </div>
+              )}
+
+              <div className="flex gap-2">
+                {helpStep < 2 ? (
+                  <Button
+                    type="button"
+                    className="flex-1 h-11 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold gap-1.5"
+                    onClick={() => setHelpStep((prev) => prev + 1)}
+                  >
+                    Próximo passo
+                    <ChevronRight className="w-4 h-4" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    className="flex-1 h-11 rounded-2xl bg-purple-600 hover:bg-purple-700 text-white font-semibold"
+                    onClick={() => {
+                      setMode('reset_current');
+                      setPassword('');
+                      setHelpStep(0);
+                    }}
+                  >
+                    Redefinir Senha Agora
+                  </Button>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-zinc-800">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="w-full text-zinc-400 hover:text-white gap-2 text-sm"
+                  onClick={() => {
+                    setMode('unlock');
+                    setHelpStep(0);
+                    setPassword('');
+                  }}
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  Voltar para digitar senha
+                </Button>
+              </div>
+            </div>
+          ) : mode === 'forgot' ? (
             <div className="space-y-4">
               {!identityVerified ? (
                 <>
@@ -397,13 +544,28 @@ export const PrivacyPasswordDialog = ({ open, onOpenChange, onSuccess }: Privacy
                 >
                   {mode === 'unlock' ? 'Redefinir Senha' : 'Cancelar Redefinição'}
                 </Button>
-                <Button 
-                  variant="ghost" 
-                  className="text-zinc-400 text-xs"
-                  onClick={handleForgot}
-                >
-                  Esqueci a Senha
-                </Button>
+                <div className="flex items-center justify-center gap-3">
+                  <Button 
+                    variant="ghost" 
+                    className="text-zinc-400 text-xs"
+                    onClick={handleForgot}
+                  >
+                    Esqueci a Senha
+                  </Button>
+                  <span className="text-zinc-600 text-xs">•</span>
+                  <Button 
+                    variant="ghost" 
+                    className="text-purple-400 hover:text-purple-300 text-xs gap-1 px-2"
+                    onClick={() => {
+                      setMode('help');
+                      setHelpStep(0);
+                      setPassword('');
+                    }}
+                  >
+                    <HelpCircle className="w-3.5 h-3.5" />
+                    Como funciona?
+                  </Button>
+                </div>
               </div>
             </>
           )}

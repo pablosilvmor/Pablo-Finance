@@ -30,15 +30,91 @@ function getAI(): GoogleGenAI | null {
   return aiInstance;
 }
 
+function isTransientGeminiError(error: unknown): boolean {
+  const errObj = error as { status?: number; code?: number; message?: string } | undefined;
+  const status = errObj?.status || errObj?.code;
+  const msg = String(errObj?.message || error || '').toLowerCase();
+  return (
+    status === 503 ||
+    status === 429 ||
+    status === 500 ||
+    status === 502 ||
+    status === 504 ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('overloaded') ||
+    msg.includes('econnreset') ||
+    msg.includes('etimedout')
+  );
+}
+
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  options: {
+    primaryModel: string;
+    fallbackModel?: string;
+    contents: any;
+    config?: Record<string, any>;
+    fallbackThinkingLevel?: ThinkingLevel;
+  }
+) {
+  const { primaryModel, fallbackModel = 'gemini-3.1-flash-lite', contents, config, fallbackThinkingLevel = ThinkingLevel.LOW } = options;
+
+  try {
+    return await ai.models.generateContent({
+      model: primaryModel,
+      contents,
+      config,
+    });
+  } catch (firstError) {
+    if (!isTransientGeminiError(firstError)) {
+      throw firstError;
+    }
+
+    console.warn(`Primary model ${primaryModel} transient error, retrying with fallback ${fallbackModel}...`);
+    await new Promise((r) => setTimeout(r, 400));
+
+    const fallbackConfig = config ? { ...config } : undefined;
+    if (fallbackConfig && fallbackConfig.thinkingConfig) {
+      fallbackConfig.thinkingConfig = { thinkingLevel: fallbackThinkingLevel };
+    }
+
+    try {
+      return await ai.models.generateContent({
+        model: fallbackModel,
+        contents,
+        config: fallbackConfig,
+      });
+    } catch (secondError) {
+      if (!isTransientGeminiError(secondError)) {
+        throw secondError;
+      }
+      await new Promise((r) => setTimeout(r, 800));
+      return await ai.models.generateContent({
+        model: fallbackModel,
+        contents,
+        config: fallbackConfig,
+      });
+    }
+  }
+}
+
 function formatGeminiError(error: unknown): { status: number; message: string } {
   const errObj = error as { status?: number; code?: number; message?: string } | undefined;
   const status = errObj?.status || errObj?.code || 500;
   const msg = String(errObj?.message || error || '');
 
-  if (status === 403 || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID') || status === 400 && msg.toLowerCase().includes('api key')) {
+  if (status === 403 || msg.includes('PERMISSION_DENIED') || msg.includes('API_KEY_INVALID') || (status === 400 && msg.toLowerCase().includes('api key'))) {
     return {
       status: 403,
       message: 'Chave da API Gemini inválida ou sem permissão. Verifique a chave em Settings > Secrets.',
+    };
+  }
+  if (status === 503 || msg.includes('UNAVAILABLE') || msg.toLowerCase().includes('high demand')) {
+    return {
+      status: 503,
+      message: 'O serviço de IA está com alta demanda no momento. Tente novamente em alguns segundos.',
     };
   }
   if (status === 429 || msg.includes('RESOURCE_EXHAUSTED')) {
@@ -90,8 +166,9 @@ async function startServer() {
       ${JSON.stringify(categories)}
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.1-flash-lite',
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -139,9 +216,11 @@ async function startServer() {
       ${JSON.stringify(safeRecent.map((t: any) => ({ description: t.description, amount: t.amount, categoryId: t.categoryId })))}
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
         contents: prompt,
+        fallbackThinkingLevel: ThinkingLevel.LOW,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           responseMimeType: 'application/json',
@@ -199,12 +278,14 @@ async function startServer() {
       Se for uma busca por dados, resuma o que encontrou.
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.1-flash-lite',
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction: 'Você é o assistente inteligente do Dindin, um app de finanças. Você ajuda os usuários a encontrar informações e entender como o app funciona.',
+          systemInstruction:
+            'Você é o assistente inteligente do Dindin, um app de finanças pessoais. Você ajuda os usuários a encontrar informações nos dados fornecidos e a entender os recursos do app. Sobre a senha de exibição: novas contas já iniciam com valores visíveis e senha padrão 0000 registrada no perfil (sem exigir cadastro prévio); ao ocultar e clicar para mostrar valores, basta digitar 0000 na janela "Digite sua senha" ou clicar em "Redefinir Senha", "Esqueci a Senha" (com confirmação Google) ou alterar no "Perfil do Usuário".',
         },
       });
 
@@ -249,8 +330,9 @@ async function startServer() {
       ]
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.1-flash-lite',
         contents: [
           { text: prompt },
           { inlineData: { data: base64Pdf, mimeType: 'application/pdf' } },
@@ -331,8 +413,9 @@ async function startServer() {
       ${JSON.stringify(existingTransactions)}
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-4-hydrogen',
+        fallbackModel: 'gemini-3.1-flash-lite',
         contents: prompt,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
@@ -378,9 +461,11 @@ async function startServer() {
       Responda apenas com 'male', 'female' ou 'neutral'.
     `;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
+      const response = await generateWithFallback(ai, {
+        primaryModel: 'gemini-3.1-flash-lite',
+        fallbackModel: 'gemini-4-hydrogen',
         contents: prompt,
+        fallbackThinkingLevel: ThinkingLevel.LOW,
         config: {
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
