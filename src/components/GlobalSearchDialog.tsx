@@ -18,19 +18,35 @@ export const GlobalSearchDialog = ({ open, onOpenChange }: GlobalSearchDialogPro
   const [isLoading, setIsLoading] = useState(false);
   const store = useAppStore();
 
-  const handleSearch = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    if (!query.trim()) return;
+  const runSearch = async (searchText: string) => {
+    if (!searchText.trim()) return;
 
     setIsLoading(true);
     setResult(null);
 
     try {
-      const response = await searchSystem(query, {
-        transactions: store.transactions,
-        categories: store.categories,
+      const recentTransactions = [...store.transactions]
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
+        .slice(0, 60)
+        .map(t => ({
+          date: t.date,
+          description: t.description,
+          amount: t.amount,
+          type: t.type,
+          status: t.status,
+          categoryId: t.categoryId
+        }));
+
+      const response = await searchSystem(searchText, {
+        transactions: recentTransactions,
+        categories: store.categories.map(c => ({ id: c.id, name: c.name, type: c.type })),
         goals: store.goals,
-        userSettings: store.userSettings
+        userSettings: {
+          currency: store.userSettings.currency,
+          language: store.userSettings.language,
+          userName: store.userSettings.userName,
+          showValues: store.userSettings.showValues
+        }
       });
       setResult(response);
     } catch (error) {
@@ -40,10 +56,16 @@ export const GlobalSearchDialog = ({ open, onOpenChange }: GlobalSearchDialogPro
     }
   };
 
+  const handleSearch = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    await runSearch(query);
+  };
+
   useEffect(() => {
     if (!open) {
       setQuery('');
       setResult(null);
+      setIsLoading(false);
     }
   }, [open]);
 
@@ -97,16 +119,10 @@ export const GlobalSearchDialog = ({ open, onOpenChange }: GlobalSearchDialogPro
                   ].map((item, i) => (
                     <button 
                       key={i}
+                      type="button"
                       onClick={() => {
                         setQuery(item.text);
-                        // Trigger search manually since state update is async
-                        searchSystem(item.text, {
-                          transactions: store.transactions,
-                          categories: store.categories,
-                          goals: store.goals,
-                          userSettings: store.userSettings
-                        }).then(setResult);
-                        setIsLoading(true);
+                        runSearch(item.text);
                       }}
                       className="flex items-center gap-3 p-3 rounded-2xl bg-zinc-50 dark:bg-zinc-900 hover:bg-purple-50 dark:hover:bg-purple-900/20 text-left transition-colors group"
                     >
