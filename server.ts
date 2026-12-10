@@ -135,11 +135,9 @@ function formatGeminiError(error: unknown): { status: number; message: string } 
   };
 }
 
-async function startServer() {
-  const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+const app = express();
 
-  app.use(express.json({ limit: '25mb' }));
+app.use(express.json({ limit: '25mb' }));
 
   app.post('/api/gemini/spending-insights', async (req, res) => {
     try {
@@ -481,13 +479,15 @@ async function startServer() {
     }
   });
 
+if (!process.env.VERCEL) {
   if (process.env.NODE_ENV !== 'production') {
-    const { createServer: createViteServer } = await import('vite');
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    import('vite').then(async ({ createServer: createViteServer }) => {
+      const vite = await createViteServer({
+        server: { middlewareMode: true },
+        appType: 'spa',
+      });
+      app.use(vite.middlewares);
     });
-    app.use(vite.middlewares);
   } else {
     const distPath = path.join(__dirname, 'dist');
     app.use(express.static(distPath));
@@ -505,9 +505,10 @@ async function startServer() {
     });
   }
 
+  const PORT = Number(process.env.PORT) || 3000;
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Server running on http://0.0.0.0:${PORT}`);
   });
 }
 
-startServer();
+export default app;
