@@ -389,8 +389,8 @@ export const Transactions = () => {
     await new Promise(resolve => setTimeout(resolve, 650));
 
     const captureElementToCanvas = async (element: HTMLElement, backgroundColor: string) => {
-      const width = element.offsetWidth || element.scrollWidth || 1050;
-      const height = element.offsetHeight || element.scrollHeight || 1485;
+      const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, 1020);
+      const height = Math.max(element.offsetHeight || 0, element.scrollHeight || 0, 1);
 
       const runCapture = (pixelRatio: number, skipFonts: boolean) =>
         toCanvas(element, {
@@ -582,49 +582,83 @@ export const Transactions = () => {
     });
 
     const element = document.getElementById('pdf-report-charts');
-    let chartsImgData: string | null = null;
-    let chartsImgWidth = 0;
-    let chartsImgHeight = 0;
-    
     if (element && expensesData.length > 0) {
-      try {
-        await new Promise(resolve => setTimeout(resolve, 250));
-        
-        const canvas = await captureElementToCanvas(element, '#f8fafc');
-        
-        chartsImgData = canvas.toDataURL('image/png', 1.0);
-        chartsImgWidth = canvas.width;
-        chartsImgHeight = canvas.height;
-      } catch (err) {
-        console.warn("Could not render charts", err);
-      }
-    }
+      await new Promise(resolve => setTimeout(resolve, 250));
 
-    if (chartsImgData && chartsImgWidth > 0 && chartsImgHeight > 0) {
-      doc.addPage();
-      const margin = 14;
-      const pdfWidth = doc.internal.pageSize.getWidth() - (margin * 2);
-      const pdfHeight = (chartsImgHeight * pdfWidth) / chartsImgWidth;
-      
-      // If charts are bigger than page, scale them down
-      const maxPdfHeight = doc.internal.pageSize.getHeight() - margin - 40;
-      let finalW = pdfWidth;
-      let finalH = pdfHeight;
-      if (pdfHeight > maxPdfHeight) {
-         finalH = maxPdfHeight;
-         finalW = (chartsImgWidth * maxPdfHeight) / chartsImgHeight;
-      }
-      
-      // Re-draw header on charts page
-      if (logoBase64 && logoWidth > 0 && logoHeight > 0) {
-        doc.addImage(logoBase64, 'PNG', margin, 10, logoWidth, logoHeight);
-      }
-      doc.setFontSize(14);
-      doc.setTextColor(50, 50, 50);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`Gráficos do Relatório - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`, margin, 34);
+      const chartCards = Array.from(
+        element.querySelectorAll<HTMLElement>('[data-pdf-chart-card="true"]')
+      );
 
-      doc.addImage(chartsImgData, 'PNG', margin + (pdfWidth - finalW)/2, 45, finalW, finalH);
+      if (chartCards.length > 0) {
+        const margin = 14;
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        const pdfWidth = pageWidth - margin * 2;
+        const headerBottomY = 42;
+        const bottomLimitY = pageHeight - 18;
+        const gapBetweenCards = 6;
+
+        const drawChartsPageHeader = () => {
+          if (logoBase64 && logoWidth > 0 && logoHeight > 0) {
+            doc.addImage(logoBase64, 'PNG', margin, 10, logoWidth, logoHeight);
+          } else {
+            doc.setFontSize(22);
+            doc.setTextColor(139, 92, 246);
+            doc.setFont('helvetica', 'bold');
+            doc.text('DINDIN', margin, 20);
+          }
+          doc.setFontSize(11);
+          doc.setTextColor(100, 116, 139);
+          doc.setFont('helvetica', 'bold');
+          doc.text(profileName, pageWidth - margin, 20, { align: 'right' });
+
+          doc.setFontSize(13);
+          doc.setTextColor(50, 50, 50);
+          doc.setFont('helvetica', 'normal');
+          doc.text(
+            `Gráficos do Relatório - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`,
+            margin,
+            34
+          );
+        };
+
+        let hasStartedChartsPage = false;
+        let currentY = headerBottomY;
+
+        for (const cardEl of chartCards) {
+          try {
+            const cardCanvas = await captureElementToCanvas(cardEl, '#ffffff');
+            if (cardCanvas.width <= 0 || cardCanvas.height <= 0) continue;
+
+            const cardImgData = cardCanvas.toDataURL('image/png', 1.0);
+            const maxSingleCardH = bottomLimitY - headerBottomY;
+            let drawW = pdfWidth;
+            let drawH = (cardCanvas.height * pdfWidth) / cardCanvas.width;
+
+            if (drawH > maxSingleCardH) {
+              drawH = maxSingleCardH;
+              drawW = (cardCanvas.width * maxSingleCardH) / cardCanvas.height;
+            }
+
+            if (!hasStartedChartsPage) {
+              doc.addPage();
+              drawChartsPageHeader();
+              hasStartedChartsPage = true;
+              currentY = headerBottomY;
+            } else if (currentY + drawH > bottomLimitY) {
+              doc.addPage();
+              drawChartsPageHeader();
+              currentY = headerBottomY;
+            }
+
+            const drawX = margin + (pdfWidth - drawW) / 2;
+            doc.addImage(cardImgData, 'PNG', drawX, currentY, drawW, drawH);
+            currentY += drawH + gapBetweenCards;
+          } catch (err) {
+            console.warn('Could not render chart card', err);
+          }
+        }
+      }
     }
 
     const pageCount = (doc as any).internal.getNumberOfPages();
@@ -1786,19 +1820,19 @@ export const Transactions = () => {
             {expensesData.length > 0 ? (
               <>
                 {/* 1. ROW: Pie Chart */}
-                <div style={{ backgroundColor: '#ffffff', padding: '32px', borderRadius: '16px', display: 'flex', gap: '48px', alignItems: 'center' }}>
-                  <div style={{ width: '400px', height: '400px', position: 'relative' }}>
+                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
+                  <div style={{ width: '360px', height: '360px', position: 'relative', flexShrink: 0 }}>
                     <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                        <span style={{ fontSize: '24px', fontWeight: 'bold', color: '#18181b' }}>{currencyFormatter.format(totalExpense)}</span>
-                        <span style={{ fontSize: '14px', color: '#71717a' }}>Total</span>
+                        <span style={{ fontSize: '22px', fontWeight: 'bold', color: '#18181b' }}>{currencyFormatter.format(totalExpense)}</span>
+                        <span style={{ fontSize: '13px', color: '#71717a' }}>Total</span>
                     </div>
-                    <PieChart width={400} height={400}>
+                    <PieChart width={360} height={360}>
                       <Pie
                         data={expensesData}
                         cx="50%"
                         cy="50%"
-                        innerRadius={110}
-                        outerRadius={160}
+                        innerRadius={100}
+                        outerRadius={148}
                         paddingAngle={2}
                         dataKey="value"
                         stroke="none"
@@ -1810,24 +1844,25 @@ export const Transactions = () => {
                       </Pie>
                     </PieChart>
                   </div>
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#18181b', margin: '0 0 8px 0' }}>Despesas Por Categorias</h3>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
+                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
                     {expensesData.map((item: any, i: number) => {
                        const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
+                       const compact = expensesData.length > 7;
                        return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '16px' }}>
+                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
+                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
                                     {item.name.charAt(0)}
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: '600', fontSize: '15px', color: '#18181b' }}>{item.name}</span>
-                                    <span style={{ fontSize: '13px', color: '#71717a' }}>Porcentagem</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ fontWeight: '600', fontSize: '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '13px', color: '#71717a' }}>{percentage}%</span>}
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
+                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
+                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
                             </div>
                          </div>
                        );
@@ -1836,47 +1871,59 @@ export const Transactions = () => {
                 </div>
 
                 {/* 2. ROW: Line Chart */}
-                <div style={{ backgroundColor: '#ffffff', padding: '32px', borderRadius: '16px', display: 'flex', gap: '48px', alignItems: 'center' }}>
-                  <div style={{ width: '400px', height: '400px' }}>
-                    <LineChart width={400} height={400} data={expensesData} margin={{ top: 20, right: 30, left: 20, bottom: 20 }}>
+                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
+                  <div style={{ width: '380px', height: '360px', flexShrink: 0 }}>
+                    <LineChart width={380} height={360} data={expensesData} margin={{ top: 20, right: 20, left: 10, bottom: expensesData.length > 5 ? 45 : 20 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                      <XAxis dataKey="name" stroke="#52525b" fontSize={11} tickLine={false} axisLine={false} />
+                      <XAxis
+                        dataKey="name"
+                        stroke="#52525b"
+                        fontSize={10}
+                        tickLine={false}
+                        axisLine={false}
+                        interval={0}
+                        angle={expensesData.length > 5 ? -28 : 0}
+                        textAnchor={expensesData.length > 5 ? 'end' : 'middle'}
+                        height={expensesData.length > 5 ? 58 : 30}
+                        tickFormatter={(v: string) => (typeof v === 'string' && v.length > 10 ? `${v.slice(0, 9)}…` : v)}
+                      />
                       <YAxis 
                         stroke="#52525b" 
                         fontSize={11} 
                         tickLine={false} 
                         axisLine={false} 
                         tickFormatter={(value) => currencyFormatter.format(value)} 
-                        width={80}
+                        width={78}
                       />
                       <Line 
                         type="monotone" 
                         dataKey="value" 
                         stroke="#8b5cf6" 
                         strokeWidth={3} 
-                        dot={{ r: 6, fill: '#8b5cf6', strokeWidth: 0 }}
+                        dot={{ r: 5, fill: '#8b5cf6', strokeWidth: 0 }}
                         isAnimationActive={false}
                       />
                     </LineChart>
                   </div>
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#18181b', margin: '0 0 8px 0' }}>Despesas Por Categorias</h3>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
+                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
                     {expensesData.map((item: any, i: number) => {
                        const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
+                       const compact = expensesData.length > 7;
                        return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '16px' }}>
+                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
+                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
                                     {item.name.charAt(0)}
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: '600', fontSize: '15px', color: '#18181b' }}>{item.name}</span>
-                                    <span style={{ fontSize: '13px', color: '#71717a' }}>Porcentagem</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ fontWeight: '600', fontSize: '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '13px', color: '#71717a' }}>{percentage}%</span>}
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
+                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
+                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
                             </div>
                          </div>
                        );
@@ -1885,18 +1932,29 @@ export const Transactions = () => {
                 </div>
 
                 {/* 3. ROW: Bar Chart */}
-                <div style={{ backgroundColor: '#ffffff', padding: '32px', borderRadius: '16px', display: 'flex', gap: '48px', alignItems: 'center' }}>
-                  <div style={{ width: '400px', height: '400px' }}>
-                    <BarChart width={400} height={400} data={expensesData} margin={{ top: 20, right: 30, left: 20, bottom: 20 }}>
+                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
+                  <div style={{ width: '380px', height: '360px', flexShrink: 0 }}>
+                    <BarChart width={380} height={360} data={expensesData} margin={{ top: 20, right: 20, left: 10, bottom: expensesData.length > 5 ? 45 : 20 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                      <XAxis dataKey="name" stroke="#52525b" fontSize={11} tickLine={false} axisLine={false} />
+                      <XAxis
+                        dataKey="name"
+                        stroke="#52525b"
+                        fontSize={10}
+                        tickLine={false}
+                        axisLine={false}
+                        interval={0}
+                        angle={expensesData.length > 5 ? -28 : 0}
+                        textAnchor={expensesData.length > 5 ? 'end' : 'middle'}
+                        height={expensesData.length > 5 ? 58 : 30}
+                        tickFormatter={(v: string) => (typeof v === 'string' && v.length > 10 ? `${v.slice(0, 9)}…` : v)}
+                      />
                       <YAxis 
                         stroke="#52525b" 
                         fontSize={11} 
                         tickLine={false} 
                         axisLine={false} 
                         tickFormatter={(value) => currencyFormatter.format(value)} 
-                        width={80}
+                        width={78}
                       />
                       <Bar dataKey="value" radius={[4, 4, 0, 0]} isAnimationActive={false}>
                         {expensesData.map((entry: any, index: number) => (
@@ -1905,24 +1963,25 @@ export const Transactions = () => {
                       </Bar>
                     </BarChart>
                   </div>
-                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                    <h3 style={{ fontSize: '20px', fontWeight: 'bold', color: '#18181b', margin: '0 0 8px 0' }}>Despesas Por Categorias</h3>
+                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
+                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
                     {expensesData.map((item: any, i: number) => {
                        const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
+                       const compact = expensesData.length > 7;
                        return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-                                <div style={{ width: '40px', height: '40px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: '16px' }}>
+                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
+                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
                                     {item.name.charAt(0)}
                                 </div>
-                                <div style={{ display: 'flex', flexDirection: 'column' }}>
-                                    <span style={{ fontWeight: '600', fontSize: '15px', color: '#18181b' }}>{item.name}</span>
-                                    <span style={{ fontSize: '13px', color: '#71717a' }}>Porcentagem</span>
+                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
+                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
                                 </div>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end' }}>
-                                <span style={{ fontWeight: '600', fontSize: '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '13px', color: '#71717a' }}>{percentage}%</span>}
+                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
+                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
+                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
                             </div>
                          </div>
                        );

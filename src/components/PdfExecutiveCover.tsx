@@ -207,12 +207,13 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
       <div
         style={{
           flex: 1,
-          padding: '38px 50px 54px 50px',
+          padding: '34px 48px 60px 48px',
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          gap: '20px',
+          gap: '16px',
           boxSizing: 'border-box',
+          minHeight: 0,
         }}
       >
         {/* A. CABEÇALHO EXECUTIVO */}
@@ -339,7 +340,7 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
               gap: '14px',
             }}
           >
@@ -496,7 +497,7 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
               borderRadius: '14px',
               padding: '14px 20px',
               display: 'grid',
-              gridTemplateColumns: 'repeat(3, 1fr)',
+              gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
               gap: '16px',
             }}
           >
@@ -792,7 +793,7 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: '1.15fr 0.85fr',
+            gridTemplateColumns: 'minmax(0, 1.15fr) minmax(0, 0.85fr)',
             gap: '16px',
             flex: 1,
             minHeight: 0,
@@ -855,16 +856,16 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
                     alignItems: 'center',
                     justifyContent: 'center',
                     position: 'relative',
-                    height: '176px',
+                    height: '160px',
                   }}
                 >
-                  <PieChart width={176} height={176}>
+                  <PieChart width={160} height={160}>
                     <Pie
                       data={analytics.expenseSlices}
                       cx="50%"
                       cy="50%"
-                      innerRadius={56}
-                      outerRadius={82}
+                      innerRadius={50}
+                      outerRadius={74}
                       paddingAngle={2}
                       dataKey="value"
                       stroke="none"
@@ -1284,32 +1285,56 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(2, 1fr)',
-              gap: '14px 28px',
+              gridTemplateColumns: 'minmax(0, 1fr) minmax(0, 1fr)',
+              gap: '12px 24px',
             }}
           >
             {/* Insight 1 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, overflow: 'hidden' }}>
               <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
                 Categoria de maior gasto
               </span>
               {analytics.topExpenseCategory ? (
-                <span
-                  style={{
-                    fontSize: '13.5px',
-                    fontWeight: 700,
-                    color: '#0f172a',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
-                >
-                  {analytics.topExpenseCategory.name} —{' '}
-                  <span style={{ color: '#ee5350' }}>
-                    {currencyFormatter.format(analytics.topExpenseCategory.value)}
-                  </span>{' '}
-                  <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', minWidth: 0, width: '100%' }}>
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      minWidth: 0,
+                      flex: '0 1 auto',
+                    }}
+                  >
+                    {analytics.topExpenseCategory.name}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#ee5350',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    — {currencyFormatter.format(analytics.topExpenseCategory.value)}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      color: '#64748b',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
                     ({analytics.topExpenseCategory.percentage.toFixed(1)}% das despesas)
                   </span>
-                </span>
+                </div>
               ) : (
                 <span style={{ fontSize: '13px', color: '#71717a' }}>
                   Sem despesas registradas no período
@@ -1318,30 +1343,51 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
             </div>
 
             {/* Insight 2 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, overflow: 'hidden' }}>
               <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
                 Maior despesa individual
               </span>
               {analytics.largestExpense ? (
-                <span
-                  style={{
-                    fontSize: '13.5px',
-                    fontWeight: 700,
-                    color: '#0f172a',
-                    fontVariantNumeric: 'tabular-nums',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  {analytics.largestExpense.description} —{' '}
-                  <span style={{ color: '#ee5350' }}>
-                    {currencyFormatter.format(analytics.largestExpense.amount)}
-                  </span>{' '}
-                  <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>
+                <div style={{ display: 'flex', alignItems: 'baseline', gap: '4px', minWidth: 0, width: '100%' }}>
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                      minWidth: 0,
+                      flex: '0 1 auto',
+                    }}
+                  >
+                    {analytics.largestExpense.description}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '13px',
+                      fontWeight: 700,
+                      color: '#ee5350',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    — {currencyFormatter.format(analytics.largestExpense.amount)}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: '11.5px',
+                      fontWeight: 500,
+                      color: '#64748b',
+                      whiteSpace: 'nowrap',
+                      flexShrink: 0,
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
                     ({format(parseISO(analytics.largestExpense.date), 'dd/MM/yyyy')})
                   </span>
-                </span>
+                </div>
               ) : (
                 <span style={{ fontSize: '13px', color: '#71717a' }}>
                   Sem despesas individuais no período
@@ -1350,14 +1396,14 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
             </div>
 
             {/* Insight 3 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, overflow: 'hidden' }}>
               <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
                 Dia de maior movimentação financeira
               </span>
               {analytics.busiestDay ? (
                 <span
                   style={{
-                    fontSize: '13.5px',
+                    fontSize: '13px',
                     fontWeight: 700,
                     color: '#0f172a',
                     fontVariantNumeric: 'tabular-nums',
@@ -1367,7 +1413,7 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
                   <span style={{ color: '#6b21a8' }}>
                     {currencyFormatter.format(analytics.busiestDay.volume)}
                   </span>{' '}
-                  <span style={{ fontSize: '12px', fontWeight: 500, color: '#64748b' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 500, color: '#64748b' }}>
                     ({analytics.busiestDay.count}{' '}
                     {analytics.busiestDay.count === 1 ? 'lançamento' : 'lançamentos'})
                   </span>
@@ -1380,14 +1426,14 @@ export const PdfExecutiveCover: React.FC<PdfExecutiveCoverProps> = ({
             </div>
 
             {/* Insight 4 */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0, overflow: 'hidden' }}>
               <span style={{ fontSize: '11px', fontWeight: 600, color: '#64748b' }}>
                 Disponibilidade após despesas
               </span>
               {analytics.retainedPct !== null ? (
                 <span
                   style={{
-                    fontSize: '13.5px',
+                    fontSize: '13px',
                     fontWeight: 700,
                     color: '#0f172a',
                     fontVariantNumeric: 'tabular-nums',
