@@ -1,11 +1,15 @@
 import React, { useState, useMemo } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { Upload, AlertCircle, FileSpreadsheet, FileText, Trash2, ArrowLeft, History } from 'lucide-react';
-import { useAppStore } from '../lib/store';
+import { Upload, AlertCircle, FileSpreadsheet, FileText, Trash2, ArrowLeft, History, Wallet, CheckCircle2, Sparkles } from 'lucide-react';
+import { getMonthKey, useAppStore } from '../lib/store';
 import { toast } from 'sonner';
 import { parsePdfTransactions, deduplicateTransactions } from '../lib/gemini';
 import { determineCategoryForTransaction } from '../lib/categorizer';
+import { isLegacyOpeningBalanceTransaction, OpeningBalanceCleanupDialog } from './OpeningBalanceCleanupDialog';
+import { Input } from '@/components/ui/input';
+import { format } from 'date-fns';
+import { ptBR } from 'date-fns/locale';
 import * as XLSX from 'xlsx';
 
 interface ImportDataDialogProps {
@@ -74,11 +78,13 @@ const parseCSVDate = (dateStr: string): string | null => {
   return null;
 };
 
-// Helper to parse amount and detect negative sign
+// Helper to parse amount and detect negative sign (including trailing D/C bank notation)
 const parseAmountAndSign = (rawVal: string): { amount: number; isNegative: boolean } => {
   if (!rawVal) return { amount: 0, isNegative: false };
   let str = rawVal.trim().replace(/[R$\s]/g, '');
-  const isNegative = str.includes('-') || str.startsWith('(');
+  const isDebitSuffix = /[dD]$/.test(str) && !/[a-zA-Z]{2,}$/.test(str);
+  str = str.replace(/[cCdD]$/, '').trim();
+  const isNegative = str.includes('-') || str.startsWith('(') || isDebitSuffix;
   str = str.replace(/[-()]/g, '').trim();
 
   if (str.includes(',') && str.includes('.')) {
@@ -91,6 +97,69 @@ const parseAmountAndSign = (rawVal: string): { amount: number; isNegative: boole
 
   const num = parseFloat(str) || 0;
   return { amount: Math.abs(num), isNegative: isNegative || num < 0 };
+};
+
+// Helper to detect explicit opening balance ("SALDO ANTERIOR") rows from statements
+const isOpeningBalanceRow = (description: string, allColumns?: string[]): boolean => {
+  const texts = [description, ...(allColumns || [])];
+  for (const text of texts) {
+    if (!text || typeof text !== 'string') continue;
+    const lower = text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (lower.includes('saldo bloqueado')) continue;
+    if (
+      lower.includes('saldo anterior') ||
+      lower.includes('saldo do mes anterior') ||
+      lower.includes('saldo mes anterior') ||
+      lower.includes('saldo inicial') ||
+      lower.includes('saldo transportado') ||
+      lower.includes('saldo de abertura') ||
+      /\bsaldo\s*ant\.?\b/.test(lower)
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+// Infer which YYYY-MM statement month an opening balance belongs to
+const inferTargetMonthKey = (
+  extractedTransactions: { date: string }[],
+  referenceDateRaw?: string | null,
+  statementMonthHint?: string | null
+): string => {
+  if (extractedTransactions.length > 0) {
+    const counts: Record<string, number> = {};
+    extractedTransactions.forEach((t) => {
+      const d = new Date(t.date);
+      if (!isNaN(d.getTime())) {
+        const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+        counts[key] = (counts[key] || 0) + 1;
+      }
+    });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    if (top?.[0]) return top[0];
+  }
+
+  if (statementMonthHint && /^\d{4}-\d{2}$/.test(statementMonthHint)) {
+    return statementMonthHint;
+  }
+
+  if (referenceDateRaw) {
+    const iso = parseCSVDate(referenceDateRaw);
+    if (iso) {
+      const d = new Date(iso);
+      if (!isNaN(d.getTime())) {
+        const day = d.getUTCDate();
+        // Se a referência for fim do mês anterior (ex: 30/10), o saldo inicial pertence ao mês seguinte (novembro)
+        const target = day >= 25
+          ? new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1))
+          : new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1));
+        return `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, '0')}`;
+      }
+    }
+  }
+
+  return getMonthKey(new Date());
 };
 
 // Helper to filter out account summary / balance info lines
@@ -189,13 +258,22 @@ const isSummaryOrInvalidRow = (
 };
 
 export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) => {
-  const { bulkUpsertTransactions, bulkDeleteTransactions, categories, transactions, setViewDate } = useAppStore();
+  const { bulkUpsertTransactions, bulkDeleteTransactions, categories, transactions, setViewDate, userSettings, setOpeningBalance } = useAppStore();
   const [file, setFile] = useState<File | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [progress, setProgress] = useState(0);
   const [progressText, setProgressText] = useState('');
-  const [view, setView] = useState<'import' | 'history'>('import');
+  const [view, setView] = useState<'import' | 'history' | 'opening-balance-confirm'>('import');
+  const [isCleanupOpen, setIsCleanupOpen] = useState(false);
+  const [pendingOpeningBalance, setPendingOpeningBalance] = useState<{
+    amount: number;
+    referenceDate?: string;
+    description: string;
+    targetMonthKey: string;
+  } | null>(null);
+  const [openingBalanceInput, setOpeningBalanceInput] = useState('');
+  const [openingBalanceMonth, setOpeningBalanceMonth] = useState('');
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files[0]) {
@@ -233,6 +311,8 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
       const fileExt = file.name.split('.').pop()?.toUpperCase() || 'DATA';
       const importId = `imp-${fileExt}-${Date.now()}`;
       let newTransactions: any[] = [];
+      let detectedOpeningBalance: { amount: number; referenceDate?: string; description: string } | null = null;
+      let pdfStatementMonth: string | null = null;
 
       if (file.name.toLowerCase().endsWith('.pdf')) {
         setProgressText('Preparando PDF...');
@@ -251,12 +331,22 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
           });
         }, 1500);
 
-        let pdfData = await parsePdfTransactions(base64, categories);
+        const pdfResult = await parsePdfTransactions(base64, categories);
+        const pdfData = pdfResult.transactions || [];
+        pdfStatementMonth = pdfResult.statementMonth || null;
+
+        if (pdfResult.openingBalance && typeof pdfResult.openingBalance.amount === 'number') {
+          detectedOpeningBalance = {
+            amount: pdfResult.openingBalance.amount,
+            referenceDate: pdfResult.openingBalance.referenceDate,
+            description: pdfResult.openingBalance.description || 'SALDO ANTERIOR',
+          };
+        }
         
         clearInterval(progressInterval);
         setProgress(90);
 
-        if (!pdfData || pdfData.length === 0) {
+        if ((!pdfData || pdfData.length === 0) && !detectedOpeningBalance) {
           throw new Error('Nenhuma transação foi encontrada no PDF ou ocorreu um erro de leitura pela IA.');
         }
 
@@ -332,6 +422,18 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
              }
           }
           
+          if (isOpeningBalanceRow(t.description || '')) {
+            if (!detectedOpeningBalance) {
+              const signed = type === 'expense' ? -Math.abs(amount) : Math.abs(amount);
+              detectedOpeningBalance = {
+                amount: signed,
+                referenceDate: t.date || undefined,
+                description: t.description || 'SALDO ANTERIOR',
+              };
+            }
+            return null;
+          }
+
           if (isSummaryOrInvalidRow(t.description || '', parsedDate.toISOString(), amount)) {
             return null;
           }
@@ -390,6 +492,18 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
           amount = Math.abs(amount);
 
           const description = name || memo || `Importação OFX ${index + 1}`;
+          if (isOpeningBalanceRow(description)) {
+            if (!detectedOpeningBalance) {
+              const signed = transType === 'expense' ? -Math.abs(amount) : Math.abs(amount);
+              detectedOpeningBalance = {
+                amount: signed,
+                referenceDate: isoDate.split('T')[0],
+                description,
+              };
+            }
+            return null;
+          }
+
           const categoryId = determineCategoryForTransaction(
             description,
             transType,
@@ -536,6 +650,33 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
           throw new Error('Colunas obrigatórias de data e valor não foram encontradas no arquivo.');
         }
 
+        // Scan metadata rows above header for opening balance (e.g. "Saldo Anterior: 1.500,00")
+        for (let i = 0; i < headerRowIndex; i++) {
+          const metaRow = linesToUse[i];
+          if (metaRow && isOpeningBalanceRow('', metaRow) && !detectedOpeningBalance) {
+            let metaAmountStr = '';
+            let metaDateStr = '';
+            for (const cell of metaRow) {
+              const str = String(cell || '').trim();
+              if (!str) continue;
+              if (!metaDateStr && /^\d{2}[\/\.-]\d{2}[\/\.-]\d{2,4}$/.test(str)) {
+                metaDateStr = str;
+              }
+              if (/[0-9]+[,\.][0-9]{2}/.test(str)) {
+                metaAmountStr = str;
+              }
+            }
+            if (metaAmountStr) {
+              const { amount: metaAmt, isNegative: metaNeg } = parseAmountAndSign(metaAmountStr);
+              detectedOpeningBalance = {
+                amount: metaNeg ? -metaAmt : metaAmt,
+                referenceDate: metaDateStr || undefined,
+                description: metaRow.filter(Boolean).join(' ').slice(0, 80) || 'SALDO ANTERIOR',
+              };
+            }
+          }
+        }
+
         const dataRows = linesToUse.slice(headerRowIndex + 1);
         const defaultCategory = categories[0]?.id || '';
 
@@ -543,9 +684,6 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
           if (!columns || columns.length < 2) return null;
 
           const rawDateStr = columns[dateIdx] || '';
-          const isoDate = parseCSVDate(rawDateStr);
-          if (!isoDate) return null; // Invalid date or summary row date
-
           const rawDesc = descIdx !== -1 && columns[descIdx] ? columns[descIdx].trim() : '';
           const rawDetails = detailsIdx !== -1 && columns[detailsIdx] ? columns[detailsIdx].trim() : '';
           const rawDoc = docIdx !== -1 && docIdx !== descIdx && columns[docIdx] ? columns[docIdx].trim() : '';
@@ -556,6 +694,30 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
           } else {
             description = rawDesc || rawDetails || (rawDoc && rawDoc.toLowerCase() !== 'pix' ? rawDoc : '') || `Importação linha ${index + 1}`;
           }
+
+          // Check opening balance BEFORE filtering out invalid/previous-month dates
+          if (isOpeningBalanceRow(description, columns)) {
+            if (!detectedOpeningBalance) {
+              let rawBalVal = columns[valIdx] || '';
+              if (!rawBalVal || !/[0-9]/.test(rawBalVal)) {
+                const numericCells = columns.filter((c) => /[0-9]+[,\.][0-9]{2}/.test(String(c || '')));
+                rawBalVal = numericCells[numericCells.length - 1] || '0';
+              }
+              const { amount: obAmt, isNegative: obNeg } = parseAmountAndSign(rawBalVal);
+              const rawObType = typeIdx !== -1 && columns[typeIdx] ? columns[typeIdx].trim().toLowerCase() : '';
+              const isDebitType = rawObType.includes('debito') || rawObType.includes('débito') || rawObType.includes('saida') || rawObType.includes('saída') || rawObType === 'd';
+              const signedOb = (obNeg || isDebitType) ? -Math.abs(obAmt) : Math.abs(obAmt);
+              detectedOpeningBalance = {
+                amount: signedOb,
+                referenceDate: rawDateStr && rawDateStr !== '00/00/0000' ? rawDateStr.trim() : undefined,
+                description: rawDesc || rawDetails || 'SALDO ANTERIOR',
+              };
+            }
+            return null;
+          }
+
+          const isoDate = parseCSVDate(rawDateStr);
+          if (!isoDate) return null; // Invalid date or summary row date
 
           const rawAmount = columns[valIdx] || '0';
           const { amount, isNegative } = parseAmountAndSign(rawAmount);
@@ -629,9 +791,9 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
       
       const uniqueTransactions = newTransactions.filter(t => nonDuplicateNewIds.has(t.id));
 
-      if (uniqueTransactions.length === 0) {
+      if (uniqueTransactions.length === 0 && !detectedOpeningBalance) {
         toast.info('Todas as transações do arquivo já foram importadas anteriormente.');
-      } else {
+      } else if (uniqueTransactions.length > 0) {
         await bulkUpsertTransactions(uniqueTransactions);
         setProgress(100);
         setProgressText('Concluído!');
@@ -647,9 +809,22 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
            setViewDate(new Date(latestTransaction.date));
         }
       }
+
       setFile(null);
       setProgress(0);
-      onOpenChange(false);
+
+      if (detectedOpeningBalance) {
+        const inferredMonth = inferTargetMonthKey(newTransactions, detectedOpeningBalance.referenceDate, pdfStatementMonth);
+        setPendingOpeningBalance({
+          ...detectedOpeningBalance,
+          targetMonthKey: inferredMonth,
+        });
+        setOpeningBalanceInput(detectedOpeningBalance.amount.toFixed(2));
+        setOpeningBalanceMonth(inferredMonth);
+        setView('opening-balance-confirm');
+      } else {
+        onOpenChange(false);
+      }
       
     } catch (e: any) {
       if (progressInterval!) clearInterval(progressInterval);
@@ -693,10 +868,10 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
 
   const invalidSaldoTransactions = useMemo(() => {
     return transactions.filter(t => {
+      if (isLegacyOpeningBalanceTransaction(t)) return false;
       const desc = (t.description || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
       return (
         desc.includes('saldo do dia') ||
-        desc.includes('saldo anterior') ||
         desc.includes('saldo bloqueado') ||
         desc.includes('saldo final') ||
         desc.includes('saldo atual') ||
@@ -706,6 +881,45 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
       );
     });
   }, [transactions]);
+
+  const legacyOpeningBalanceTransactions = useMemo(() => {
+    return transactions.filter(isLegacyOpeningBalanceTransaction);
+  }, [transactions]);
+
+  const handleConfirmOpeningBalance = async () => {
+    if (!pendingOpeningBalance || !openingBalanceMonth) {
+      setView('import');
+      onOpenChange(false);
+      return;
+    }
+    const parsedVal = parseFloat(openingBalanceInput.replace(',', '.'));
+    if (isNaN(parsedVal)) {
+      toast.error('Informe um valor numérico válido para o Saldo Inicial.');
+      return;
+    }
+
+    await setOpeningBalance(openingBalanceMonth, {
+      amount: parsedVal,
+      source: 'import',
+      description: pendingOpeningBalance.description || 'SALDO ANTERIOR',
+      referenceDate: pendingOpeningBalance.referenceDate,
+      updatedAt: new Date().toISOString(),
+    });
+
+    const [y, m] = openingBalanceMonth.split('-').map(Number);
+    if (y && m) {
+      setViewDate(new Date(y, m - 1, 1));
+    }
+
+    const monthLabel = y && m
+      ? format(new Date(y, m - 1, 1), 'MMMM/yyyy', { locale: ptBR })
+      : openingBalanceMonth;
+    toast.success(`Saldo Inicial de ${monthLabel} salvo com sucesso (sem alterar receitas/despesas)!`);
+
+    setPendingOpeningBalance(null);
+    setView('import');
+    onOpenChange(false);
+  };
 
   const handleDeleteInvalidSaldos = async () => {
     const ids = invalidSaldoTransactions.map(t => t.id);
@@ -730,10 +944,105 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
     }
   };
 
+  const formatMonthName = (monthKey: string) => {
+    const [y, m] = monthKey.split('-').map(Number);
+    if (!y || !m) return monthKey;
+    const lbl = format(new Date(y, m - 1, 1), 'MMMM yyyy', { locale: ptBR });
+    return lbl.charAt(0).toUpperCase() + lbl.slice(1);
+  };
+
+  const currencyFormatter = useMemo(() => new Intl.NumberFormat(userSettings.language || 'pt-BR', {
+    style: 'currency',
+    currency: userSettings.currency || 'BRL',
+  }), [userSettings.language, userSettings.currency]);
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <>
+    <Dialog open={open} onOpenChange={(nextOpen) => {
+      if (!nextOpen) {
+        setPendingOpeningBalance(null);
+        setView('import');
+      }
+      onOpenChange(nextOpen);
+    }}>
       <DialogContent className="sm:max-w-[480px]">
-        {view === 'import' ? (
+        {view === 'opening-balance-confirm' && pendingOpeningBalance ? (
+          <>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Wallet className="w-5 h-5 text-primary" />
+                Saldo Anterior Detectado
+              </DialogTitle>
+              <DialogDescription>
+                Encontramos o saldo do mês anterior no extrato. Em vez de criar uma receita ou despesa falsa (que distorceria seus gráficos), definiremos este valor como o <strong>Saldo Inicial</strong> do mês.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="space-y-4 pt-3">
+              <div className="p-3 rounded-xl bg-primary/10 border border-primary/20 text-xs space-y-1">
+                <div className="font-semibold text-primary flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Linha identificada no extrato
+                </div>
+                <div className="text-zinc-700 dark:text-zinc-300">
+                  {pendingOpeningBalance.description}
+                  {pendingOpeningBalance.referenceDate ? ` • Ref. ${pendingOpeningBalance.referenceDate}` : ''}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Mês do extrato ({formatMonthName(openingBalanceMonth)})
+                  </label>
+                  <Input
+                    type="month"
+                    value={openingBalanceMonth}
+                    onChange={(e) => setOpeningBalanceMonth(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                    Valor do Saldo Inicial
+                  </label>
+                  <Input
+                    type="number"
+                    step="0.01"
+                    value={openingBalanceInput}
+                    onChange={(e) => setOpeningBalanceInput(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {userSettings.openingBalances?.[openingBalanceMonth] && (
+                <div className="text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 p-2.5 rounded-lg">
+                  Já existe um Saldo Inicial salvo para {formatMonthName(openingBalanceMonth)} ({currencyFormatter.format(userSettings.openingBalances[openingBalanceMonth].amount)}). Ao confirmar, ele será atualizado.
+                </div>
+              )}
+
+              <div className="text-xs text-zinc-500 bg-zinc-50 dark:bg-zinc-900 p-3 rounded-xl border border-zinc-200 dark:border-zinc-800">
+                <span className="font-medium text-zinc-700 dark:text-zinc-300 block mb-1">Fórmula aplicada no mês e no PDF:</span>
+                Saldo Inicial + (+) Receitas - (-) Despesas = (=) Saldo Final do Extrato
+              </div>
+
+              <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setPendingOpeningBalance(null);
+                    setView('import');
+                    onOpenChange(false);
+                  }}
+                >
+                  Ignorar saldo anterior
+                </Button>
+                <Button onClick={handleConfirmOpeningBalance} className="bg-primary hover:bg-primary/90 text-primary-foreground">
+                  Aplicar como Saldo Inicial
+                </Button>
+              </div>
+            </div>
+          </>
+        ) : view === 'import' ? (
           <>
             <DialogHeader>
               <DialogTitle className="flex justify-between items-center pr-6">
@@ -815,9 +1124,28 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
                 </div>
               )}
 
+              {legacyOpeningBalanceTransactions.length > 0 && (
+                <div className="bg-purple-500/10 border border-purple-500/20 p-3 rounded-xl flex items-center justify-between gap-2 text-xs text-purple-600 dark:text-purple-300">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 shrink-0 text-primary" />
+                    <span>
+                      {legacyOpeningBalanceTransactions.length} lançamento(s) antigo(s) de <strong>Saldo Anterior</strong> detectado(s). (Seus dados passados ficam preservados.)
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setIsCleanupOpen(true)}
+                    className="text-primary hover:bg-primary/10 h-7 text-xs px-2 shrink-0 font-semibold"
+                  >
+                    Limpar / Migrar
+                  </Button>
+                </div>
+              )}
+
               <div className="bg-amber-50 dark:bg-amber-900/20 p-3 rounded-lg flex gap-3 text-sm text-amber-800 dark:text-amber-500">
                 <AlertCircle className="w-5 h-5 shrink-0" />
-                <p>O sistema tentará categorizar automaticamente. Se for um PDF, usaremos inteligência artificial para entender seu extrato.</p>
+                <p>O sistema tentará categorizar automaticamente e detectar o Saldo Anterior do extrato como Saldo Inicial, sem distorcer receitas ou despesas.</p>
               </div>
 
               <div className="flex justify-end gap-3 pt-4 border-t border-border">
@@ -843,6 +1171,28 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
             </DialogHeader>
 
             <div className="space-y-4 pt-4 max-h-[60vh] overflow-y-auto pr-2">
+              {legacyOpeningBalanceTransactions.length > 0 && (
+                <div className="p-3 rounded-xl border border-purple-200 dark:border-purple-800/60 bg-purple-50 dark:bg-purple-950/30 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-medium text-sm text-purple-900 dark:text-purple-300">
+                      Saldos anteriores antigos (opcional)
+                    </div>
+                    <div className="text-xs text-purple-700 dark:text-purple-400 mt-0.5">
+                      {legacyOpeningBalanceTransactions.length} lançamento(s) manual(is) de Saldo Anterior
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setIsCleanupOpen(true)}
+                    className="h-8 px-2.5 text-xs gap-1.5 shrink-0"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Assistente
+                  </Button>
+                </div>
+              )}
+
               {invalidSaldoTransactions.length > 0 && (
                 <div className="p-3 rounded-xl border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 flex items-center justify-between">
                   <div>
@@ -900,6 +1250,9 @@ export const ImportDataDialog = ({ open, onOpenChange }: ImportDataDialogProps) 
         )}
       </DialogContent>
     </Dialog>
+
+    <OpeningBalanceCleanupDialog open={isCleanupOpen} onOpenChange={setIsCleanupOpen} />
+    </>
   );
 };
 

@@ -65,7 +65,17 @@ export async function searchSystem(query: string, context: any): Promise<string>
   }
 }
 
-export async function parsePdfTransactions(base64Pdf: string, categories: Category[]): Promise<any[]> {
+export interface ParsedPdfResult {
+  transactions: any[];
+  openingBalance?: {
+    amount: number;
+    referenceDate?: string;
+    description?: string;
+  } | null;
+  statementMonth?: string | null;
+}
+
+export async function parsePdfTransactions(base64Pdf: string, categories: Category[]): Promise<ParsedPdfResult> {
   const response = await fetch('/api/gemini/parse-pdf', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -77,7 +87,11 @@ export async function parsePdfTransactions(base64Pdf: string, categories: Catego
     throw new Error(data.error || 'Erro ao analisar o extrato PDF pela IA.');
   }
 
-  return Array.isArray(data.transactions) ? data.transactions : [];
+  return {
+    transactions: Array.isArray(data.transactions) ? data.transactions : [],
+    openingBalance: data.openingBalance || null,
+    statementMonth: data.statementMonth || null,
+  };
 }
 
 export async function deduplicateTransactions(newTransactions: any[], existingTransactions: any[]): Promise<any[]> {

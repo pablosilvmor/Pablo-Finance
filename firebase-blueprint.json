@@ -84,7 +84,8 @@
             "language": { "type": "string" },
             "theme": { "type": "string", "enum": ["light", "dark"] },
             "showValues": { "type": "boolean" },
-            "showTips": { "type": "boolean" }
+            "showTips": { "type": "boolean" },
+            "openingBalances": { "type": "object" }
           }
         },
         "monthlyPlan": {

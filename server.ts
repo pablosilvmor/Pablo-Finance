@@ -311,21 +311,20 @@ app.use(express.json({ limit: '25mb' }));
 
       const prompt = `
       Analise o documento PDF anexado, que é um extrato ou fatura financeira.
-      Extraia todas as transações financeiras e retorne-as em formato JSON array.
+      Extraia todas as transações financeiras e, se presente, o Saldo Anterior / Saldo Inicial do extrato.
       
       Regras:
-      1. Extraia a data no formato YYYY-MM-DD. Muios extratos mostram apenas DD/MM. Você OBRIGATORIAMENTE deve encontrar o ano correspondente na fatura (como data de vencimento, ou período da fatura) para preencher corretamente o YYYY. Caso não ache o ano no contexto, assuma o ano atual. (nunca coloque anos antigos como 2014, 2016 se não estiver no documento).
+      1. Extraia a data no formato YYYY-MM-DD. Muitos extratos mostram apenas DD/MM. Você OBRIGATORIAMENTE deve encontrar o ano correspondente na fatura (como data de vencimento, ou período da fatura) para preencher corretamente o YYYY. Caso não ache o ano no contexto, assuma o ano atual. (nunca coloque anos antigos como 2014, 2016 se não estiver no documento).
       2. Extraia a descrição da transação.
-      3. Extraia o valor como número (se for uma saída/despesa, use valor negativo ou positivo dependendo de como você mapeia, mas no nosso sistema usamos SEMPRE valor ABSOLUTO POSITIVO e o tipo indica se é receita ou despesa. Então retorne ABSOLUTE number). Ou melhor, retorne o valor positivo e indique o "type" ("income" ou "expense"). Pagamentos de faturas, transferências de saída, compras: "expense". Recebimentos, salários: "income".
+      3. Extraia o valor como número (no nosso sistema usamos SEMPRE valor ABSOLUTO POSITIVO em "transactions" e o tipo indica se é receita ou despesa: "income" ou "expense"). Pagamentos de faturas, transferências de saída, compras: "expense". Recebimentos, salários: "income".
       4. Tente mapear para a categoria mais adequada (use o categoryId) com base no nome e tipo da categoria. Se nenhuma se aplicar, deixe null.
+      5. IMPORTANTE SOBRE SALDOS:
+         - NÃO inclua linhas informativas de "SALDO DO DIA", "SALDO FINAL", "SALDO ATUAL", "SALDO BLOQUEADO" ou "RESUMO DO DIA" dentro de "transactions".
+         - Se o extrato possuir uma linha de "SALDO ANTERIOR", "SALDO DO MÊS ANTERIOR" ou "SALDO INICIAL" (muitas vezes datada do último dia do mês anterior, ex: 30/10/2026 em um extrato de novembro), NÃO a inclua dentro de "transactions". Em vez disso, preencha "openingBalance" com: "amount" (número absoluto), "isNegative" (true se for negativo/devedor/"D", senão false), "referenceDate" ("YYYY-MM-DD" ou data original), e "description" (ex: "SALDO ANTERIOR"). Se não houver saldo anterior explícito, omita ou retorne openingBalance com description vazia.
+         - Preencha "statementMonth" no formato "YYYY-MM" com o mês principal de referência das movimentações do extrato (se identificável).
       
       Categorias disponíveis:
       ${JSON.stringify(categories.map((c: any) => ({ id: c.id, name: c.name, type: c.type })))}
-
-      Retorne um APENAS um array JSON de objetos:
-      [
-        { "date": "YYYY-MM-DD", "description": "string", "amount": número positivo, "type": "income" ou "expense", "categoryId": "string ou null" }
-      ]
     `;
 
       const response = await generateWithFallback(ai, {
@@ -339,15 +338,30 @@ app.use(express.json({ limit: '25mb' }));
           thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                date: { type: Type.STRING },
-                description: { type: Type.STRING },
-                amount: { type: Type.NUMBER },
-                type: { type: Type.STRING, enum: ['income', 'expense'] },
-                categoryId: { type: Type.STRING },
+            type: Type.OBJECT,
+            properties: {
+              statementMonth: { type: Type.STRING },
+              openingBalance: {
+                type: Type.OBJECT,
+                properties: {
+                  amount: { type: Type.NUMBER },
+                  isNegative: { type: Type.BOOLEAN },
+                  referenceDate: { type: Type.STRING },
+                  description: { type: Type.STRING },
+                },
+              },
+              transactions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    date: { type: Type.STRING },
+                    description: { type: Type.STRING },
+                    amount: { type: Type.NUMBER },
+                    type: { type: Type.STRING, enum: ['income', 'expense'] },
+                    categoryId: { type: Type.STRING },
+                  },
+                },
               },
             },
           },
@@ -355,14 +369,36 @@ app.use(express.json({ limit: '25mb' }));
       });
 
       let result: any[] = [];
+      let openingBalance: { amount: number; referenceDate?: string; description?: string } | null = null;
+      let statementMonth: string | null = null;
+
       try {
-        const parsed = JSON.parse(response.text || '[]');
-        result = Array.isArray(parsed) ? parsed : [];
+        const parsed = JSON.parse(response.text || '{}');
+        if (Array.isArray(parsed)) {
+          result = parsed;
+        } else if (parsed && typeof parsed === 'object') {
+          result = Array.isArray(parsed.transactions) ? parsed.transactions : [];
+          if (typeof parsed.statementMonth === 'string' && /^\d{4}-\d{2}$/.test(parsed.statementMonth.trim())) {
+            statementMonth = parsed.statementMonth.trim();
+          }
+          if (parsed.openingBalance && typeof parsed.openingBalance.amount === 'number' && !isNaN(parsed.openingBalance.amount)) {
+            const hasDesc = typeof parsed.openingBalance.description === 'string' && parsed.openingBalance.description.trim().length > 0;
+            if (hasDesc || parsed.openingBalance.amount !== 0) {
+              const isNeg = Boolean(parsed.openingBalance.isNegative) || parsed.openingBalance.amount < 0;
+              const signedAmount = isNeg ? -Math.abs(parsed.openingBalance.amount) : Math.abs(parsed.openingBalance.amount);
+              openingBalance = {
+                amount: signedAmount,
+                referenceDate: typeof parsed.openingBalance.referenceDate === 'string' ? parsed.openingBalance.referenceDate.trim() : undefined,
+                description: hasDesc ? parsed.openingBalance.description.trim() : 'SALDO ANTERIOR',
+              };
+            }
+          }
+        }
       } catch {
         result = [];
       }
 
-      res.json({ transactions: result });
+      res.json({ transactions: result, openingBalance, statementMonth });
     } catch (error) {
       console.error('Error parsing PDF transactions:', error);
       const formatted = formatGeminiError(error);

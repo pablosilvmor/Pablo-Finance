@@ -2,7 +2,7 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 import { Account, Transaction, Category, CreditCard, Goal, MonthlyPlan, TransactionStatus, Tag, CostCenter } from '../types';
 import { isSameMonth, isSameYear } from 'date-fns';
 import { db, auth } from './firebase';
-import { collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, query, writeBatch, getDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, query, writeBatch, getDoc, deleteField } from 'firebase/firestore';
 
 enum OperationType {
   CREATE = 'create',
@@ -65,6 +65,20 @@ export interface PiggyBankHistory {
   toBank?: string;
 }
 
+export interface OpeningBalanceEntry {
+  amount: number;
+  source?: 'import' | 'manual';
+  description?: string;
+  referenceDate?: string;
+  updatedAt?: string;
+}
+
+export function getMonthKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}`;
+}
+
 export interface UserSettings {
   language: string;
   currency: string;
@@ -94,6 +108,7 @@ export interface UserSettings {
   gender?: 'male' | 'female' | 'neutral';
   favoriteCalculators?: string[];
   savedFilters?: { id: string; name: string; config: any }[];
+  openingBalances?: Record<string, OpeningBalanceEntry>;
 }
 
 interface AppState {
@@ -150,6 +165,8 @@ interface AppState {
   updatePiggyBankDeposit: (index: number, amount: number, date: string, bank: string, type?: 'deposit' | 'withdrawal' | 'transfer', toBank?: string) => Promise<void>;
   deletePiggyBankDeposit: (index: number) => Promise<void>;
   updateUserSettings: (s: Partial<UserSettings>) => Promise<void>;
+  setOpeningBalance: (monthKey: string, entry: OpeningBalanceEntry | null) => Promise<void>;
+  bulkSetOpeningBalances: (entries: Record<string, OpeningBalanceEntry>) => Promise<void>;
 }
 
 const initialCategories: Category[] = [
@@ -220,7 +237,8 @@ const initialUserSettings: UserSettings = {
   showTips: false,
   privacyPassword: '0000',
   userName: '',
-  favoriteCalculators: []
+  favoriteCalculators: [],
+  openingBalances: {}
 };
 
 const AppContext = createContext<AppState | undefined>(undefined);
@@ -585,6 +603,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const setOpeningBalance = async (monthKey: string, entry: OpeningBalanceEntry | null) => {
+    if (!userId || !db) return;
+    setUserSettingsState(prev => {
+      const currentBalances = { ...(prev.openingBalances || {}) };
+      if (entry === null) {
+        delete currentBalances[monthKey];
+      } else {
+        currentBalances[monthKey] = entry;
+      }
+      return { ...prev, openingBalances: currentBalances };
+    });
+
+    try {
+      if (entry === null) {
+        await updateDoc(doc(db, `users/${userId}`), {
+          [`userSettings.openingBalances.${monthKey}`]: deleteField(),
+        });
+      } else {
+        await setDoc(
+          doc(db, `users/${userId}`),
+          {
+            userSettings: {
+              openingBalances: {
+                [monthKey]: cleanData(entry),
+              },
+            },
+          },
+          { merge: true }
+        );
+      }
+    } catch (error) {
+      console.error('Error updating opening balance:', error);
+    }
+  };
+
+  const bulkSetOpeningBalances = async (entries: Record<string, OpeningBalanceEntry>) => {
+    if (!userId || !db || Object.keys(entries).length === 0) return;
+    setUserSettingsState(prev => {
+      const currentBalances = { ...(prev.openingBalances || {}), ...entries };
+      return { ...prev, openingBalances: currentBalances };
+    });
+
+    try {
+      await setDoc(
+        doc(db, `users/${userId}`),
+        {
+          userSettings: {
+            openingBalances: cleanData(entries),
+          },
+        },
+        { merge: true }
+      );
+    } catch (error) {
+      console.error('Error bulk updating opening balances:', error);
+    }
+  };
+
   const removeDuplicateTransactions = async () => {
     if (!userId || !db) return;
     
@@ -655,7 +730,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateCategory, deleteCategory, bulkDeleteCategories, addTag, updateTag, deleteTag, bulkDeleteTags, addCostCenter, updateCostCenter, deleteCostCenter, bulkDeleteCostCenters, updateTransaction, bulkUpdateTransactions, bulkDeleteTransactions, bulkUpsertTransactions, upsertTransaction, findTransaction, removeDuplicateTransactions, deleteTransaction,
       setTransactions, setCategories, setGoals, updateMonthlyPlan,
       updatePiggyBank, bulkUpdatePiggyBank, addPiggyBank, deletePiggyBank, resetPiggyBankBalance, addPiggyBankTransaction, updatePiggyBankDeposit, deletePiggyBankDeposit,
-      updateUserSettings
+      updateUserSettings, setOpeningBalance, bulkSetOpeningBalances
     }}>
       {children}
     </AppContext.Provider>

@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { useAppStore } from '../lib/store';
+import { useAppStore, getMonthKey } from '../lib/store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ArrowDownIcon, ArrowUpIcon, CreditCardIcon, WalletIcon, Sparkles, Loader2, Eye, EyeOff, Plus, ChevronLeft, ChevronRight, ChevronDown, Activity, BellRing, Trophy, Target, Users } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Label, LineChart, Line, CartesianGrid } from 'recharts';
@@ -75,23 +75,58 @@ export const Dashboard = () => {
   const totalIncome = incomesMonth.reduce((acc, curr) => acc + curr.amount, 0);
   const totalExpense = expensesMonth.reduce((acc, curr) => acc + curr.amount, 0);
 
-  const totalBalance = allTransactions
-    .filter(t => {
-      if (t.ignored) return false;
-      const d = parseISO(t.date);
-      const tYear = d.getFullYear();
-      const tMonth = d.getMonth();
-      
-      const cYear = currentDate.getFullYear();
-      const cMonth = currentDate.getMonth();
+  const viewedMonthKey = getMonthKey(currentDate);
+  const openingBalancesMap = userSettings.openingBalances || {};
+  const currentOpeningEntry = openingBalancesMap[viewedMonthKey];
 
-      if (tYear < cYear) return true;
-      if (tYear === cYear && tMonth <= cMonth) return true;
-      return false;
-    })
-    .reduce((acc, curr) => {
-      return curr.type === 'income' ? acc + curr.amount : acc - curr.amount;
-    }, 0);
+  const anchorMonthKey = useMemo(() => {
+    const eligible = Object.keys(openingBalancesMap)
+      .filter((key) => key <= viewedMonthKey)
+      .sort()
+      .reverse();
+    return eligible[0];
+  }, [openingBalancesMap, viewedMonthKey]);
+
+  const totalBalance = useMemo(() => {
+    const cYear = currentDate.getFullYear();
+    const cMonth = currentDate.getMonth();
+
+    if (anchorMonthKey && openingBalancesMap[anchorMonthKey]) {
+      const [aYear, aMonth1Based] = anchorMonthKey.split('-').map(Number);
+      const aMonth = aMonth1Based - 1;
+      const anchorAmount = openingBalancesMap[anchorMonthKey].amount;
+
+      return allTransactions
+        .filter((t) => {
+          if (t.ignored) return false;
+          const d = parseISO(t.date);
+          const tYear = d.getFullYear();
+          const tMonth = d.getMonth();
+
+          const afterOrEqualAnchor = tYear > aYear || (tYear === aYear && tMonth >= aMonth);
+          const beforeOrEqualCurrent = tYear < cYear || (tYear === cYear && tMonth <= cMonth);
+          return afterOrEqualAnchor && beforeOrEqualCurrent;
+        })
+        .reduce((acc, curr) => {
+          return curr.type === 'income' ? acc + curr.amount : acc - curr.amount;
+        }, anchorAmount);
+    }
+
+    return allTransactions
+      .filter(t => {
+        if (t.ignored) return false;
+        const d = parseISO(t.date);
+        const tYear = d.getFullYear();
+        const tMonth = d.getMonth();
+
+        if (tYear < cYear) return true;
+        if (tYear === cYear && tMonth <= cMonth) return true;
+        return false;
+      })
+      .reduce((acc, curr) => {
+        return curr.type === 'income' ? acc + curr.amount : acc - curr.amount;
+      }, 0);
+  }, [allTransactions, anchorMonthKey, openingBalancesMap, currentDate]);
 
   const monthlyBalance = totalIncome - totalExpense;
 
@@ -800,6 +835,11 @@ export const Dashboard = () => {
           <p className={`text-xl font-bold ${monthlyBalance >= 0 ? 'text-[#01BFA5]' : 'text-[#ee5350]'}`}>
             <AnimatedValue value={monthlyBalance} userSettings={userSettings} />
           </p>
+          {currentOpeningEntry && (
+            <p className="text-[11px] text-zinc-500 dark:text-zinc-400 text-center">
+              Saldo inicial: {formatCurrency(currentOpeningEntry.amount)} • Saldo do extrato: {formatCurrency(currentOpeningEntry.amount + monthlyBalance)}
+            </p>
+          )}
         </div>
       </div>
 
