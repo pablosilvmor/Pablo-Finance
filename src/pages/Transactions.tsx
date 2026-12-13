@@ -247,7 +247,7 @@ export const Transactions = () => {
   };
 
   const expensesData = useMemo(() => {
-    const expenses = filteredTransactions.filter(t => t.type === 'expense' && t.status === 'paid' && !t.ignored);
+    const expenses = filteredTransactions.filter(t => t.type === 'expense' && !t.ignored);
     const data = expenses.reduce((acc, curr) => {
       const cat = categories.find(c => c.id === curr.categoryId);
       const name = cat?.name || 'Sem categoria';
@@ -262,6 +262,79 @@ export const Transactions = () => {
     }, [] as any[]);
     return data.sort((a: any, b: any) => b.value - a.value);
   }, [filteredTransactions, categories]);
+
+  const incomesData = useMemo(() => {
+    const incomes = filteredTransactions.filter(t => t.type === 'income' && !t.ignored);
+    const data = incomes.reduce((acc, curr) => {
+      const cat = categories.find(c => c.id === curr.categoryId);
+      const name = cat?.name || 'Sem categoria';
+      const color = cat?.color || '#01bfa5';
+      const existing = acc.find((item: any) => item.name === name);
+      if (existing) {
+        existing.value += curr.amount;
+      } else {
+        acc.push({ name, value: curr.amount, color });
+      }
+      return acc;
+    }, [] as any[]);
+    return data.sort((a: any, b: any) => b.value - a.value);
+  }, [filteredTransactions, categories]);
+
+  const tagsExpensesData = useMemo(() => {
+    const tagTotals: Record<string, number> = {};
+    filteredTransactions
+      .filter(t => t.type === 'expense' && !t.ignored && t.tags && t.tags.length > 0)
+      .forEach(curr => {
+        curr.tags!.forEach(tagId => {
+          tagTotals[tagId] = (tagTotals[tagId] || 0) + curr.amount;
+        });
+      });
+
+    return Object.entries(tagTotals)
+      .map(([tagId, value]) => {
+        const tag = tags.find(t => t.id === tagId);
+        return {
+          name: tag?.name || 'Sem tag',
+          value,
+          color: tag?.color || '#8b5cf6',
+        };
+      })
+      .filter(item => item.value > 0)
+      .sort((a, b) => b.value - a.value);
+  }, [filteredTransactions, tags]);
+
+  const tagsIncomesData = useMemo(() => {
+    const tagTotals: Record<string, number> = {};
+    filteredTransactions
+      .filter(t => t.type === 'income' && !t.ignored && t.tags && t.tags.length > 0)
+      .forEach(curr => {
+        curr.tags!.forEach(tagId => {
+          tagTotals[tagId] = (tagTotals[tagId] || 0) + curr.amount;
+        });
+      });
+
+    return Object.entries(tagTotals)
+      .map(([tagId, value]) => {
+        const tag = tags.find(t => t.id === tagId);
+        return {
+          name: tag?.name || 'Sem tag',
+          value,
+          color: tag?.color || '#01bfa5',
+        };
+      })
+      .filter(item => item.value > 0)
+      .sort((a, b) => b.value - a.value);
+  }, [filteredTransactions, tags]);
+
+  const pdfTotalIncome = useMemo(
+    () => filteredTransactions.filter(t => t.type === 'income' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0),
+    [filteredTransactions]
+  );
+  const pdfTotalExpense = useMemo(
+    () => filteredTransactions.filter(t => t.type === 'expense' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0),
+    [filteredTransactions]
+  );
+  const pdfPeriodBalance = pdfTotalIncome - pdfTotalExpense;
 
   const currencyFormatter = useMemo(() => new Intl.NumberFormat(userSettings.language, { 
     style: 'currency', 
@@ -582,7 +655,12 @@ export const Transactions = () => {
     });
 
     const element = document.getElementById('pdf-report-charts');
-    if (element && expensesData.length > 0) {
+    const hasChartData =
+      expensesData.length > 0 ||
+      incomesData.length > 0 ||
+      tagsExpensesData.length > 0 ||
+      tagsIncomesData.length > 0;
+    if (element && hasChartData) {
       await new Promise(resolve => setTimeout(resolve, 250));
 
       const chartCards = Array.from(
@@ -1817,177 +1895,283 @@ export const Transactions = () => {
           }}
         >
           <div style={{ display: 'flex', flexDirection: 'column', gap: '48px' }}>
-            {expensesData.length > 0 ? (
+            {(expensesData.length > 0 || incomesData.length > 0 || tagsExpensesData.length > 0 || tagsIncomesData.length > 0) ? (
               <>
-                {/* 1. ROW: Pie Chart */}
-                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
-                  <div style={{ width: '360px', height: '360px', position: 'relative', flexShrink: 0 }}>
-                    <div style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                        <span style={{ fontSize: '22px', fontWeight: 'bold', color: '#18181b' }}>{currencyFormatter.format(totalExpense)}</span>
-                        <span style={{ fontSize: '13px', color: '#71717a' }}>Total</span>
-                    </div>
-                    <PieChart width={360} height={360}>
-                      <Pie
-                        data={expensesData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={100}
-                        outerRadius={148}
-                        paddingAngle={2}
-                        dataKey="value"
-                        stroke="none"
-                        isAnimationActive={false}
+                {/* 1. Balanço Mensal (Receitas x Despesas) */}
+                {(pdfTotalIncome > 0 || pdfTotalExpense > 0) && (
+                  <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
+                    <div style={{ width: '380px', height: '310px', flexShrink: 0 }}>
+                      <BarChart
+                        width={380}
+                        height={310}
+                        data={[
+                          { name: 'Receitas', value: pdfTotalIncome, color: '#01bfa5' },
+                          { name: 'Despesas', value: pdfTotalExpense, color: '#ee5350' },
+                        ]}
+                        margin={{ top: 18, right: 20, left: 10, bottom: 10 }}
                       >
-                        {expensesData.map((entry: any, index: number) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Pie>
-                    </PieChart>
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
-                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
-                    {expensesData.map((item: any, i: number) => {
-                       const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
-                       const compact = expensesData.length > 7;
-                       return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
-                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
-                                    {item.name.charAt(0)}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
-                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
-                            </div>
-                         </div>
-                       );
-                    })}
-                  </div>
-                </div>
+                        <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
+                        <XAxis dataKey="name" stroke="#52525b" fontSize={12} tickLine={false} axisLine={false} />
+                        <YAxis
+                          stroke="#52525b"
+                          fontSize={11}
+                          tickLine={false}
+                          axisLine={false}
+                          tickFormatter={(value) => currencyFormatter.format(value)}
+                          width={82}
+                        />
+                        <Bar dataKey="value" radius={[8, 8, 0, 0]} barSize={58} isAnimationActive={false}>
+                          <Cell fill="#01bfa5" />
+                          <Cell fill="#ee5350" />
+                        </Bar>
+                      </BarChart>
+                    </div>
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                        <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: 0 }}>Balanço Mensal</h3>
+                        <span style={{ fontSize: '12px', color: '#71717a' }}>Receitas × Despesas</span>
+                      </div>
 
-                {/* 2. ROW: Line Chart */}
-                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
-                  <div style={{ width: '380px', height: '360px', flexShrink: 0 }}>
-                    <LineChart width={380} height={360} data={expensesData} margin={{ top: 20, right: 20, left: 10, bottom: expensesData.length > 5 ? 45 : 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                      <XAxis
-                        dataKey="name"
-                        stroke="#52525b"
-                        fontSize={10}
-                        tickLine={false}
-                        axisLine={false}
-                        interval={0}
-                        angle={expensesData.length > 5 ? -28 : 0}
-                        textAnchor={expensesData.length > 5 ? 'end' : 'middle'}
-                        height={expensesData.length > 5 ? 58 : 30}
-                        tickFormatter={(v: string) => (typeof v === 'string' && v.length > 10 ? `${v.slice(0, 9)}…` : v)}
-                      />
-                      <YAxis 
-                        stroke="#52525b" 
-                        fontSize={11} 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tickFormatter={(value) => currencyFormatter.format(value)} 
-                        width={78}
-                      />
-                      <Line 
-                        type="monotone" 
-                        dataKey="value" 
-                        stroke="#8b5cf6" 
-                        strokeWidth={3} 
-                        dot={{ r: 5, fill: '#8b5cf6', strokeWidth: 0 }}
-                        isAnimationActive={false}
-                      />
-                    </LineChart>
-                  </div>
-                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
-                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
-                    {expensesData.map((item: any, i: number) => {
-                       const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
-                       const compact = expensesData.length > 7;
-                       return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
-                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
-                                    {item.name.charAt(0)}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
-                                </div>
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
-                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
-                            </div>
-                         </div>
-                       );
-                    })}
-                  </div>
-                </div>
+                      {currentOpeningEntry && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                          <span style={{ fontSize: '14px', fontWeight: 600, color: '#475569' }}>Saldo Inicial do Mês</span>
+                          <span style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>{currencyFormatter.format(openingBalance)}</span>
+                        </div>
+                      )}
 
-                {/* 3. ROW: Bar Chart */}
-                <div data-pdf-chart-card="true" style={{ backgroundColor: '#ffffff', border: '1px solid #e2e8f0', padding: '28px', borderRadius: '16px', display: 'flex', gap: '40px', alignItems: 'center' }}>
-                  <div style={{ width: '380px', height: '360px', flexShrink: 0 }}>
-                    <BarChart width={380} height={360} data={expensesData} margin={{ top: 20, right: 20, left: 10, bottom: expensesData.length > 5 ? 45 : 20 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" vertical={false} />
-                      <XAxis
-                        dataKey="name"
-                        stroke="#52525b"
-                        fontSize={10}
-                        tickLine={false}
-                        axisLine={false}
-                        interval={0}
-                        angle={expensesData.length > 5 ? -28 : 0}
-                        textAnchor={expensesData.length > 5 ? 'end' : 'middle'}
-                        height={expensesData.length > 5 ? 58 : 30}
-                        tickFormatter={(v: string) => (typeof v === 'string' && v.length > 10 ? `${v.slice(0, 9)}…` : v)}
-                      />
-                      <YAxis 
-                        stroke="#52525b" 
-                        fontSize={11} 
-                        tickLine={false} 
-                        axisLine={false} 
-                        tickFormatter={(value) => currencyFormatter.format(value)} 
-                        width={78}
-                      />
-                      <Bar dataKey="value" radius={[4, 4, 0, 0]} isAnimationActive={false}>
-                        {expensesData.map((entry: any, index: number) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} />
-                        ))}
-                      </Bar>
-                    </BarChart>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', backgroundColor: '#f0fdfa', border: '1px solid #ccfbf1' }}>
+                        <span style={{ fontSize: '14px', fontWeight: 600, color: '#0f766e' }}>Total de Receitas</span>
+                        <span style={{ fontSize: '15px', fontWeight: 700, color: '#01bfa5' }}>{currencyFormatter.format(pdfTotalIncome)}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: '10px', backgroundColor: '#fef2f2', border: '1px solid #fee2e2' }}>
+                        <span style={{ fontSize: '14px', fontWeight: 600, color: '#b91c1c' }}>Total de Despesas</span>
+                        <span style={{ fontSize: '15px', fontWeight: 700, color: '#ee5350' }}>{currencyFormatter.format(pdfTotalExpense)}</span>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', borderRadius: '10px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <span style={{ fontSize: '14px', fontWeight: 700, color: '#18181b' }}>
+                          {currentOpeningEntry ? 'Saldo Final do Extrato' : 'Balanço do Período'}
+                        </span>
+                        <span style={{ fontSize: '16px', fontWeight: 800, color: (currentOpeningEntry ? openingBalance + pdfPeriodBalance : pdfPeriodBalance) >= 0 ? '#01bfa5' : '#ee5350' }}>
+                          {currencyFormatter.format(currentOpeningEntry ? openingBalance + pdfPeriodBalance : pdfPeriodBalance)}
+                        </span>
+                      </div>
+
+                      {pdfTotalIncome > 0 && (
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12.5px', color: '#64748b', paddingTop: '2px' }}>
+                          <span>Comprometimento da receita: {((pdfTotalExpense / pdfTotalIncome) * 100).toFixed(1)}%</span>
+                          {currentOpeningEntry && (
+                            <span>Balanço sem saldo inicial: {currencyFormatter.format(pdfPeriodBalance)}</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: expensesData.length > 7 ? '10px' : '16px' }}>
-                    <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: '0 0 4px 0' }}>Despesas Por Categorias</h3>
-                    {expensesData.map((item: any, i: number) => {
-                       const percentage = totalExpense > 0 ? ((item.value / totalExpense) * 100).toFixed(2) : '0';
-                       const compact = expensesData.length > 7;
-                       return (
-                         <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '12px' : '14px', minWidth: 0, flex: 1 }}>
-                                <div style={{ width: compact ? '32px' : '38px', height: compact ? '32px' : '38px', borderRadius: '50%', backgroundColor: item.color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 'bold', fontSize: compact ? '14px' : '15px', flexShrink: 0 }}>
-                                    {item.name.charAt(0)}
-                                </div>
-                                <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-                                    <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#18181b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.name}</span>
-                                    <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
-                                </div>
+                )}
+
+                {/* 2. Despesas, Receitas e Tags (Pizza <= 5 itens | Barras Horizontais > 5 itens, igual ao sistema Dindin) */}
+                {[
+                  {
+                    key: 'expenses-cat',
+                    title: 'Despesas Por Categorias',
+                    subtitle: 'Distribuição de saídas por categoria',
+                    data: expensesData,
+                    total: expensesData.reduce((acc: number, item: any) => acc + item.value, 0),
+                    valueColor: '#ee5350',
+                  },
+                  {
+                    key: 'incomes-cat',
+                    title: 'Receitas Por Categorias',
+                    subtitle: 'Distribuição de entradas por categoria',
+                    data: incomesData,
+                    total: incomesData.reduce((acc: number, item: any) => acc + item.value, 0),
+                    valueColor: '#01bfa5',
+                  },
+                  {
+                    key: 'expenses-tags',
+                    title: 'Despesas Por Tags',
+                    subtitle: 'Distribuição de saídas por etiqueta',
+                    data: tagsExpensesData,
+                    total: tagsExpensesData.reduce((acc: number, item: any) => acc + item.value, 0),
+                    valueColor: '#ee5350',
+                  },
+                  {
+                    key: 'incomes-tags',
+                    title: 'Receitas Por Tags',
+                    subtitle: 'Distribuição de entradas por etiqueta',
+                    data: tagsIncomesData,
+                    total: tagsIncomesData.reduce((acc: number, item: any) => acc + item.value, 0),
+                    valueColor: '#01bfa5',
+                  },
+                ]
+                  .filter((section) => section.data.length > 0)
+                  .map((section) => {
+                    const useBarChart = section.data.length > 5;
+                    const compact = section.data.length > 7;
+                    const superCompact = section.data.length > 11;
+                    const barHeight = Math.max(300, Math.min(520, section.data.length * (superCompact ? 28 : 38)));
+
+                    return (
+                      <div
+                        key={section.key}
+                        data-pdf-chart-card="true"
+                        style={{
+                          backgroundColor: '#ffffff',
+                          border: '1px solid #e2e8f0',
+                          padding: '28px',
+                          borderRadius: '16px',
+                          display: 'flex',
+                          gap: '40px',
+                          alignItems: 'center',
+                        }}
+                      >
+                        {useBarChart ? (
+                          <div style={{ width: '380px', height: `${barHeight}px`, flexShrink: 0 }}>
+                            <BarChart
+                              width={380}
+                              height={barHeight}
+                              data={section.data}
+                              layout="vertical"
+                              margin={{ top: 8, right: 24, left: 4, bottom: 8 }}
+                            >
+                              <CartesianGrid strokeDasharray="3 3" stroke="#f4f4f5" horizontal={false} />
+                              <XAxis type="number" hide />
+                              <YAxis
+                                dataKey="name"
+                                type="category"
+                                width={118}
+                                axisLine={false}
+                                tickLine={false}
+                                tick={{ fontSize: superCompact ? 10.5 : 11.5, fill: '#52525b' }}
+                                tickFormatter={(v: string) => (typeof v === 'string' && v.length > 16 ? `${v.slice(0, 15)}…` : v)}
+                              />
+                              <Bar
+                                dataKey="value"
+                                radius={[0, 6, 6, 0]}
+                                barSize={superCompact ? 16 : 22}
+                                isAnimationActive={false}
+                              >
+                                {section.data.map((entry: any, index: number) => (
+                                  <Cell key={`bar-${section.key}-${index}`} fill={entry.color} />
+                                ))}
+                              </Bar>
+                            </BarChart>
+                          </div>
+                        ) : (
+                          <div style={{ width: '360px', height: '340px', position: 'relative', flexShrink: 0 }}>
+                            <div
+                              style={{
+                                position: 'absolute',
+                                top: 0,
+                                left: 0,
+                                width: '100%',
+                                height: '100%',
+                                display: 'flex',
+                                flexDirection: 'column',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <span style={{ fontSize: '21px', fontWeight: 'bold', color: '#18181b' }}>
+                                {currencyFormatter.format(section.total)}
+                              </span>
+                              <span style={{ fontSize: '13px', color: '#71717a' }}>Total</span>
                             </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
-                                <span style={{ fontWeight: '600', fontSize: compact ? '14px' : '15px', color: '#ef4444' }}>{currencyFormatter.format(item.value)}</span>
-                                {userSettings.showValues && <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>}
-                            </div>
-                         </div>
-                       );
-                    })}
-                  </div>
-                </div>
+                            <PieChart width={360} height={340}>
+                              <Pie
+                                data={section.data}
+                                cx="50%"
+                                cy="50%"
+                                innerRadius={96}
+                                outerRadius={142}
+                                paddingAngle={2}
+                                dataKey="value"
+                                stroke="none"
+                                isAnimationActive={false}
+                              >
+                                {section.data.map((entry: any, index: number) => (
+                                  <Cell key={`pie-${section.key}-${index}`} fill={entry.color} />
+                                ))}
+                              </Pie>
+                            </PieChart>
+                          </div>
+                        )}
+
+                        <div
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: superCompact ? '7px' : compact ? '10px' : '15px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '12px', marginBottom: '2px' }}>
+                            <h3 style={{ fontSize: '19px', fontWeight: 'bold', color: '#18181b', margin: 0 }}>
+                              {section.title}
+                            </h3>
+                            <span style={{ fontSize: '11.5px', color: '#71717a', flexShrink: 0 }}>
+                              {useBarChart ? `Barras • ${section.data.length} itens` : section.subtitle}
+                            </span>
+                          </div>
+
+                          {section.data.map((item: any, i: number) => {
+                            const percentage = section.total > 0 ? ((item.value / section.total) * 100).toFixed(2) : '0.00';
+                            const avatarSize = superCompact ? '26px' : compact ? '32px' : '38px';
+                            return (
+                              <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '10px' : '14px', minWidth: 0, flex: 1 }}>
+                                  <div
+                                    style={{
+                                      width: avatarSize,
+                                      height: avatarSize,
+                                      borderRadius: '50%',
+                                      backgroundColor: item.color,
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      color: '#fff',
+                                      fontWeight: 'bold',
+                                      fontSize: superCompact ? '12px' : compact ? '13.5px' : '15px',
+                                      flexShrink: 0,
+                                    }}
+                                  >
+                                    {item.name.charAt(0).toUpperCase()}
+                                  </div>
+                                  <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                                    <span
+                                      style={{
+                                        fontWeight: '600',
+                                        fontSize: superCompact ? '13px' : compact ? '14px' : '15px',
+                                        color: '#18181b',
+                                        overflow: 'hidden',
+                                        textOverflow: 'ellipsis',
+                                        whiteSpace: 'nowrap',
+                                      }}
+                                    >
+                                      {item.name}
+                                    </span>
+                                    {!superCompact && (
+                                      <span style={{ fontSize: '12px', color: '#71717a' }}>Porcentagem</span>
+                                    )}
+                                  </div>
+                                </div>
+                                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', flexShrink: 0 }}>
+                                  <span style={{ fontWeight: '600', fontSize: superCompact ? '13px' : compact ? '14px' : '15px', color: section.valueColor }}>
+                                    {currencyFormatter.format(item.value)}
+                                  </span>
+                                  {userSettings.showValues && (
+                                    <span style={{ fontSize: '12px', color: '#71717a' }}>{percentage}%</span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
               </>
             ) : (
               <div style={{ width: '100%', textAlign: 'center', color: '#71717a', padding: '80px 0', fontSize: '20px', fontWeight: 500 }}>
