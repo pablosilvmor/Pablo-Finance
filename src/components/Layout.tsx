@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, createContext, useContext, useEffect } from 'react';
 import { Outlet, useLocation, Link } from 'react-router';
 import { Sidebar } from './Sidebar';
 import { Header } from './Header';
@@ -18,11 +18,26 @@ import { ShareDialog } from './ShareDialog';
 import { SubscriptionDialog } from './SubscriptionDialog';
 import { useAppStore } from '@/lib/store';
 
+interface FocusModeContextType {
+  isFocusMode: boolean;
+  setIsFocusMode: (value: boolean) => void;
+  toggleFocusMode: () => void;
+}
+
+const FocusModeContext = createContext<FocusModeContextType>({
+  isFocusMode: false,
+  setIsFocusMode: () => {},
+  toggleFocusMode: () => {},
+});
+
+export const useFocusMode = () => useContext(FocusModeContext);
+
 export const Layout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { updateUserSettings } = useAppStore();
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isFocusMode, setIsFocusMode] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isNewTransactionOpen, setIsNewTransactionOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
@@ -74,19 +89,47 @@ export const Layout = () => {
     { icon: MoreHorizontal, label: 'Mais', path: '/more' },
   ];
 
+  useEffect(() => {
+    const focusablePaths = ['/transactions', '/expenses', '/incomes'];
+    if (isFocusMode && !focusablePaths.includes(location.pathname)) {
+      setIsFocusMode(false);
+    }
+  }, [location.pathname, isFocusMode]);
+
+  useEffect(() => {
+    if (!isFocusMode) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[role="dialog"], [data-slot="dialog-content"]')) {
+        setIsFocusMode(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isFocusMode]);
+
+  const toggleFocusMode = () => setIsFocusMode((prev) => !prev);
+
   return (
+    <FocusModeContext.Provider value={{ isFocusMode, setIsFocusMode, toggleFocusMode }}>
     <div className="min-h-screen bg-background flex overflow-hidden">
-      <div className="hidden md:block">
-        <Sidebar isCollapsed={isSidebarCollapsed} setIsCollapsed={setIsSidebarCollapsed} />
-      </div>
+      {!isFocusMode && (
+        <div className="hidden md:block">
+          <Sidebar isCollapsed={isSidebarCollapsed} setIsCollapsed={setIsSidebarCollapsed} />
+        </div>
+      )}
       <div className={cn(
         "flex-1 flex flex-col w-full h-screen transition-all duration-300 ease-in-out relative overflow-hidden",
-        isSidebarCollapsed ? "md:ml-20" : "md:ml-64"
+        isFocusMode ? "md:ml-0" : (isSidebarCollapsed ? "md:ml-20" : "md:ml-64")
       )}>
-        <div className="md:hidden">
-          <Header />
-        </div>
-        <main className="flex-1 p-4 md:p-6 pb-24 md:pb-6 relative overflow-y-auto overflow-x-hidden">
+        {!isFocusMode && (
+          <div className="md:hidden">
+            <Header />
+          </div>
+        )}
+        <main className={cn(
+          "flex-1 relative overflow-y-auto overflow-x-hidden transition-all duration-300",
+          isFocusMode ? "p-2 md:p-3 pb-4 md:pb-3" : "p-4 md:p-6 pb-24 md:pb-6"
+        )}>
           <motion.div
             key={location.pathname}
             initial={{ opacity: 0, scale: 0.99 }}
@@ -100,6 +143,7 @@ export const Layout = () => {
       </div>
 
       {/* Mobile Bottom Navigation */}
+      {!isFocusMode && (
       <div className="md:hidden fixed bottom-0 left-0 right-0 bg-white dark:bg-[#1A1A1A] border-t border-zinc-200 dark:border-zinc-800 flex justify-around items-center h-16 px-1 z-50">
         {bottomNavItems.slice(0, 2).map((item) => {
           const isActive = location.pathname === item.path;
@@ -167,7 +211,8 @@ export const Layout = () => {
             </Link>
           );
         })}
-      </div>
+        </div>
+      )}
 
       <TransactionMenuOverlay 
         isOpen={isMenuOpen} 
@@ -215,5 +260,6 @@ export const Layout = () => {
       <TipsOverlay />
       <OfflineIndicator />
     </div>
+    </FocusModeContext.Provider>
   );
 };

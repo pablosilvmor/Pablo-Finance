@@ -3,12 +3,13 @@ import { useAppStore } from '@/lib/store';
 import { Transaction } from '../types';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from '@/components/ui/dialog';
-import { ArrowDownRight, Filter, Search, MoreVertical, CheckCircle2, Circle, TrendingDown, Calendar, ArrowLeft, ChevronLeft, ChevronRight, Edit2, Trash2, AlertTriangle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Tag, ChevronDown, FileText, FileX, EyeOff } from 'lucide-react';
+import { ArrowDownRight, Filter, Search, MoreVertical, CheckCircle2, Circle, TrendingDown, Calendar, ArrowLeft, ChevronLeft, ChevronRight, Edit2, Trash2, AlertTriangle, X, ArrowUp, ArrowDown, ArrowUpDown, Download, Tag, ChevronDown, FileText, FileX, EyeOff, Maximize2, Minimize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { format, parseISO, addMonths, subMonths, isSameMonth, startOfMonth, endOfMonth } from 'date-fns';
 import { ptBR, enUS, es } from 'date-fns/locale';
 import { useNavigate, useLocation } from 'react-router';
 import { cn } from '@/lib/utils';
+import { useFocusMode } from '@/components/Layout';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, BarChart, Bar, XAxis, YAxis } from 'recharts';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
@@ -214,6 +215,7 @@ const SortableRow = ({
 
 export const Expenses = () => {
   const { transactions, categories, updateTransaction, deleteTransaction, bulkDeleteTransactions, bulkUpdateTransactions, addTransaction, setTransactions, userSettings, tags, viewDate: currentDate, setViewDate: setCurrentDate } = useAppStore();
+  const { isFocusMode, setIsFocusMode, toggleFocusMode } = useFocusMode();
   const getCategory = (id: string) => categories.find(c => c.id === id);
   const navigate = useNavigate();
   const getTag = (id: string) => tags.find(t => t.id === id);
@@ -537,12 +539,105 @@ export const Expenses = () => {
 
   const ChartComponent = categoryData.length > 5 ? BarChart : PieChart;
 
+  const monthDisplayLabel = (() => {
+    const formatted = format(currentDate, 'MMMM yyyy', { locale: getDateLocale() });
+    return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+  })();
+
   return (
     <motion.div 
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
-      className="max-w-7xl mx-auto pb-20 md:pb-0 md:h-full md:flex md:flex-col md:overflow-hidden space-y-6"
+      className={cn(
+        "md:h-full md:flex md:flex-col md:overflow-hidden transition-all duration-300",
+        isFocusMode
+          ? "max-w-none w-full mx-0 pb-4 md:pb-0 space-y-3"
+          : "max-w-7xl mx-auto pb-20 md:pb-0 space-y-6"
+      )}
     >
+      {isFocusMode ? (
+        <div className="shrink-0 sticky top-0 z-30 rounded-2xl bg-white/95 dark:bg-[#2c2c2e]/95 backdrop-blur-xl border border-zinc-200/80 dark:border-zinc-700/80 shadow-md px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1">
+              <Button variant="ghost" size="icon" onClick={handlePrevMonth} className="rounded-full h-7 w-7 hover:bg-[#EE5350]/10 hover:text-[#EE5350]" title="Mês anterior">
+                <ChevronLeft className="w-4 h-4 text-[#EE5350]" />
+              </Button>
+              <button
+                type="button"
+                onClick={() => setIsMonthPickerOpen(true)}
+                className="text-[#EE5350] font-semibold text-xs sm:text-sm text-center capitalize cursor-pointer select-none hover:bg-[#EE5350]/10 transition-colors border border-[#EE5350]/60 rounded-full px-3 py-1"
+              >
+                {monthDisplayLabel}
+              </button>
+              <Button variant="ghost" size="icon" onClick={handleNextMonth} className="rounded-full h-7 w-7 hover:bg-[#EE5350]/10 hover:text-[#EE5350]" title="Próximo mês">
+                <ChevronRight className="w-4 h-4 text-[#EE5350]" />
+              </Button>
+            </div>
+
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 rounded-full shrink-0">
+              {filteredExpenses.length} {filteredExpenses.length === 1 ? 'despesa' : 'despesas'}
+            </span>
+
+            <div className="hidden xl:flex items-center gap-3 text-xs pl-2 border-l border-zinc-200 dark:border-zinc-700">
+              <span className="text-[#01bfa5] font-semibold">Pago: {formatCurrency(totalPaid)}</span>
+              <span className="text-orange-500 font-semibold">Pendente: {formatCurrency(totalPending)}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <div className="hidden sm:flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-0.5 rounded-full">
+              <Button variant={statusFilter === 'all' ? 'default' : 'ghost'} size="sm" onClick={() => setStatusFilter('all')} className="rounded-full h-7 text-xs px-2.5">
+                Todos
+              </Button>
+              <Button variant={statusFilter === 'paid' ? 'default' : 'ghost'} size="sm" onClick={() => setStatusFilter('paid')} className="rounded-full h-7 text-xs px-2.5">
+                Pagos
+              </Button>
+              <Button variant={statusFilter === 'pending' ? 'default' : 'ghost'} size="sm" onClick={() => setStatusFilter('pending')} className="rounded-full h-7 text-xs px-2.5">
+                Pendentes
+              </Button>
+            </div>
+
+            <div className="relative w-40 sm:w-56">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+              <input
+                type="text"
+                placeholder="Buscar despesa..."
+                className="h-8 pl-8 pr-7 rounded-full bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs focus:outline-none focus:ring-2 focus:ring-red-500 w-full"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button onClick={() => setSearchTerm('')} className="absolute right-2.5 top-2">
+                  <X className="h-3.5 w-3.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                </button>
+              )}
+            </div>
+
+            {isSelectionMode && selectedTransactionIds.length > 0 && (
+              <Button
+                variant="destructive"
+                size="sm"
+                className="rounded-full h-8 px-3 bg-red-500 hover:bg-red-600 gap-1.5 text-xs"
+                onClick={handleDeleteSelected}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>Excluir ({selectedTransactionIds.length})</span>
+              </Button>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsFocusMode(false)}
+              title="Restaurar visualização padrão (Esc)"
+              className="rounded-full h-8 px-3 text-xs gap-1.5 bg-[#EE5350]/10 hover:bg-[#EE5350]/20 text-[#EE5350] border-[#EE5350]/30 font-semibold"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Sair do Modo Foco</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 shrink-0">
         <div className="flex flex-col md:flex-row md:items-center gap-4">
           <div className="flex items-center justify-start gap-4">
@@ -560,10 +655,7 @@ export const Expenses = () => {
             className="text-[#EE5350] font-semibold text-sm min-w-[120px] text-center capitalize cursor-pointer select-none hover:bg-[#EE5350]/10 transition-colors border-[1.5px] border-[#EE5350] rounded-full px-4 py-1.5"
             onClick={() => setIsMonthPickerOpen(true)}
           >
-            {(() => {
-              const formatted = format(currentDate, 'MMMM yyyy', { locale: getDateLocale() });
-              return formatted.charAt(0).toUpperCase() + formatted.slice(1);
-            })()}
+            {monthDisplayLabel}
           </span>
           <Button variant="ghost" size="icon" onClick={handleNextMonth} className="rounded-full h-8 w-8 hover:bg-[#EE5350]/10 hover:text-[#EE5350]">
             <ChevronRight className="w-5 h-5 text-[#EE5350]" />
@@ -783,6 +875,17 @@ export const Expenses = () => {
                 <Download className="h-4 w-4" />
                 <span className="hidden sm:inline">Exportar .csv</span>
               </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={toggleFocusMode}
+                title="Expandir lista (Modo Foco)"
+                className="rounded-full shrink-0 gap-2 border-zinc-200 dark:border-zinc-800 h-9 hover:border-[#EE5350]/50 hover:text-[#EE5350]"
+              >
+                <Maximize2 className="h-4 w-4" />
+                <span className="hidden xl:inline">Modo Foco</span>
+              </Button>
             </div>
           </div>
           {isSelectionMode && (
@@ -813,9 +916,16 @@ export const Expenses = () => {
           )}
         </div>
       </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 md:flex-1 md:min-h-0">
-        <Card className="lg:col-span-3 rounded-3xl border-none shadow-sm bg-white dark:bg-[#2c2c2e] md:flex md:flex-col md:h-full overflow-hidden">
+        <Card
+          className={cn(
+            "border-none shadow-sm bg-white dark:bg-[#2c2c2e] md:flex md:flex-col md:h-full overflow-hidden",
+            isFocusMode ? "lg:col-span-4 rounded-2xl" : "lg:col-span-3 rounded-3xl"
+          )}
+        >
+          {!isFocusMode && (
           <CardHeader className="pb-2 shrink-0">
             <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4">
               <Card className="rounded-2xl border border-transparent shadow-sm bg-zinc-50 dark:bg-zinc-900/50">
@@ -885,6 +995,7 @@ export const Expenses = () => {
               </Card>
             </div>
           </CardHeader>
+          )}
           <CardContent className="md:flex-1 md:overflow-y-auto p-0">
             <div className="space-y-4 p-6 pt-4">
               {filteredExpenses.length === 0 ? (
@@ -1099,6 +1210,7 @@ export const Expenses = () => {
           </CardContent>
         </Card>
 
+        {!isFocusMode && (
         <div className="space-y-6 md:h-full md:flex md:flex-col md:min-h-0">
           <Card className="rounded-3xl border-none shadow-sm bg-white dark:bg-[#2c2c2e] md:flex-1 md:flex md:flex-col md:min-h-0">
             <CardHeader className="shrink-0">
@@ -1234,6 +1346,7 @@ export const Expenses = () => {
             </CardContent>
           </Card>
         </div>
+        )}
       </div>
 
       <NewTransactionDialog 

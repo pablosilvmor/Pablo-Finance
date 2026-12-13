@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useAppStore, getMonthKey } from '../lib/store';
 import { Card, CardContent } from '@/components/ui/card';
-import { Plus, MoreVertical, Search, Filter, ArrowUpRight, ArrowDownRight, CheckCircle2, Circle, X, Trash2, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FileSpreadsheet, ArrowUpDown, ArrowUp, ArrowDown, Edit2, Tag, FileX, EyeOff, Sparkles, RotateCcw } from 'lucide-react';
+import { Plus, MoreVertical, Search, Filter, ArrowUpRight, ArrowDownRight, CheckCircle2, Circle, X, Trash2, ChevronDown, ChevronLeft, ChevronRight, Download, FileText, FileSpreadsheet, ArrowUpDown, ArrowUp, ArrowDown, Edit2, Tag, FileX, EyeOff, Sparkles, RotateCcw, Maximize2, Minimize2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip as UITooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { format, parseISO, isSameMonth, endOfMonth, startOfMonth, isWithinInterval, subMonths, eachMonthOfInterval } from 'date-fns';
@@ -25,6 +25,7 @@ import { InlineCategorySelect } from '@/components/InlineCategorySelect';
 import { AnimatedNumber } from '@/components/AnimatedNumber';
 import { iconMap } from '@/lib/icons';
 import { cn } from '@/lib/utils';
+import { useFocusMode } from '@/components/Layout';
 
 import { TransactionFilterDialog, FilterConfig } from '@/components/TransactionFilterDialog';
 import { isLegacyOpeningBalanceTransaction, OpeningBalanceCleanupDialog } from '@/components/OpeningBalanceCleanupDialog';
@@ -33,6 +34,7 @@ import { auth } from '@/lib/firebase';
 
 export const Transactions = () => {
   const { transactions, activeTransactions, categories, costCenters, deleteTransaction, bulkDeleteTransactions, bulkUpsertTransactions, updateTransaction, userSettings, setOpeningBalance, tags, piggyBank, viewDate: selectedDate, setViewDate: setSelectedDate } = useAppStore();
+  const { isFocusMode, setIsFocusMode, toggleFocusMode } = useFocusMode();
   const getCategory = (id: string) => categories.find(c => c.id === id);
   const getTag = (id: string) => tags.find(t => t.id === id);
   const { t } = useTranslation(userSettings.language);
@@ -106,6 +108,17 @@ export const Transactions = () => {
   const [isCleanupOpen, setIsCleanupOpen] = useState(false);
   const [pdfLogoBase64, setPdfLogoBase64] = useState<string | null>(null);
   const [pdfGeneratedAt, setPdfGeneratedAt] = useState<string>(() => format(new Date(), 'dd/MM/yyyy HH:mm'));
+  const [pdfExportProgress, setPdfExportProgress] = useState<{
+    active: boolean;
+    percent: number;
+    stepLabel: string;
+    stage: 'prepare' | 'cover' | 'table' | 'charts' | 'finalize' | 'done';
+  }>({
+    active: false,
+    percent: 0,
+    stepLabel: '',
+    stage: 'prepare',
+  });
 
   useEffect(() => {
     const state = location.state as { openNew?: boolean; date?: string } | null;
@@ -378,384 +391,464 @@ export const Transactions = () => {
   };
 
   const handleExportPDF = async () => {
-    const toastId = toast.loading('Gerando capa executiva e relatório PDF...');
-    let logoBase64: string | null = null;
-    let logoWidth = 0;
-    let logoHeight = 0;
-    
+    if (pdfExportProgress.active) return;
+
+    setPdfExportProgress({
+      active: true,
+      percent: 10,
+      stepLabel: 'Preparando identidade visual e dados do período...',
+      stage: 'prepare',
+    });
+
     try {
-      const response = await fetch('https://i.imgur.com/6n9cYhs.png');
-      const blob = await response.blob();
-      logoBase64 = await new Promise((resolve) => {
-        const reader = new FileReader();
-        reader.onloadend = () => resolve(reader.result as string);
-        reader.readAsDataURL(blob);
-      });
-
-      const imgProps = await new Promise<{w: number, h: number}>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
-        img.onerror = reject;
-        img.src = logoBase64!;
-      });
-
-      // Maintain perfect aspect ratio: we target a width of ~40mm
-      const targetWidth = 40;
-      logoWidth = targetWidth;
-      logoHeight = targetWidth * (imgProps.h / imgProps.w);
-      if (logoBase64) {
-        setPdfLogoBase64(logoBase64);
-      }
-    } catch (e) {
-      console.warn('Não foi possível carregar a imagem do logo.', e);
-    }
-
-    const doc = new jsPDF();
-    const headers = [['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor', 'Status', 'Observações']];
-    
-    const currencyFormatter = new Intl.NumberFormat(userSettings.language, { 
-      style: 'currency', 
-      currency: userSettings.currency 
-    });
-
-    const cumulativeIncome = activeTransactions.filter(t => t.type === 'income' && t.status === 'paid' && new Date(t.date) <= filters.endDate).reduce((acc, curr) => acc + curr.amount, 0);
-    const cumulativeExpense = activeTransactions.filter(t => t.type === 'expense' && t.status === 'paid' && new Date(t.date) <= filters.endDate).reduce((acc, curr) => acc + curr.amount, 0);
-    const saldoDoMes = cumulativeIncome - cumulativeExpense;
-
-    const reportIncome = filteredTransactions.filter(t => t.type === 'income' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0);
-    const reportExpense = filteredTransactions.filter(t => t.type === 'expense' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0);
-    const reportBalance = reportIncome - reportExpense;
-
-    const profileName = userSettings.userName?.trim() || auth.currentUser?.displayName || 'Dindin User';
-
-    const rows = filteredTransactions.map(t => {
-      const cat = getCategory(t.categoryId);
-      const type = t.type === 'income' ? 'Receita' : (t.type === 'expense' ? 'Despesa' : 'Transferência');
-      const status = t.status === 'paid' ? 'Pago' : 'Pendente';
+      let logoBase64: string | null = null;
+      let logoWidth = 0;
+      let logoHeight = 0;
       
-      return [
-        format(parseISO(t.date), 'dd/MM/yyyy'),
-        t.description,
-        cat?.name || '',
-        type,
-        currencyFormatter.format(t.amount),
-        status,
-        t.observation || '-'
-      ];
-    });
-
-    const isSameMonthFilter = isSameMonth(filters.startDate, filters.endDate);
-    const pdfMonthKey = getMonthKey(filters.startDate);
-    const pdfOpeningEntry = isSameMonthFilter ? userSettings.openingBalances?.[pdfMonthKey] : undefined;
-    const hasOpeningEntry = Boolean(pdfOpeningEntry);
-    const pdfOpeningBalance = pdfOpeningEntry ? pdfOpeningEntry.amount : 0;
-    const pdfFinalBalance = pdfOpeningBalance + reportIncome - reportExpense;
-
-    const dateLocale = userSettings.language === 'en' ? enUS : userSettings.language === 'es' ? es : ptBR;
-    const currentMonthLabel = isSameMonthFilter 
-      ? format(filters.startDate, 'MMMM yyyy', { locale: dateLocale })
-      : `${format(filters.startDate, 'dd/MM/yyyy', { locale: dateLocale })} a ${format(filters.endDate, 'dd/MM/yyyy', { locale: dateLocale })}`;
-    const generatedAt = format(new Date(), 'dd/MM/yyyy HH:mm');
-    setPdfGeneratedAt(generatedAt);
-
-    // Aguarda atualização do logo/horário e montagem dos gráficos Recharts
-    await new Promise(resolve => setTimeout(resolve, 650));
-
-    const captureElementToCanvas = async (element: HTMLElement, backgroundColor: string) => {
-      const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, 1020);
-      const height = Math.max(element.offsetHeight || 0, element.scrollHeight || 0, 1);
-
-      const runCapture = (pixelRatio: number, skipFonts: boolean) =>
-        toCanvas(element, {
-          cacheBust: true,
-          backgroundColor,
-          pixelRatio,
-          skipFonts,
-          width,
-          height,
-          style: {
-            position: 'relative',
-            left: '0',
-            top: '0',
-            margin: '0',
-            opacity: '1',
-            visibility: 'visible',
-            transform: 'none',
-          },
+      try {
+        const response = await fetch('https://i.imgur.com/6n9cYhs.png');
+        const blob = await response.blob();
+        logoBase64 = await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(reader.result as string);
+          reader.readAsDataURL(blob);
         });
 
-      try {
-        return await runCapture(2, false);
-      } catch (err) {
-        console.warn('Retrying PDF capture with skipFonts...', err);
+        const imgProps = await new Promise<{w: number, h: number}>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+          img.onerror = reject;
+          img.src = logoBase64!;
+        });
+
+        // Maintain perfect aspect ratio: we target a width of ~40mm
+        const targetWidth = 40;
+        logoWidth = targetWidth;
+        logoHeight = targetWidth * (imgProps.h / imgProps.w);
+        if (logoBase64) {
+          setPdfLogoBase64(logoBase64);
+        }
+      } catch (e) {
+        console.warn('Não foi possível carregar a imagem do logo.', e);
+      }
+
+      const doc = new jsPDF();
+      const headers = [['Data', 'Descrição', 'Categoria', 'Tipo', 'Valor', 'Status', 'Observações']];
+      
+      const currencyFormatter = new Intl.NumberFormat(userSettings.language, { 
+        style: 'currency', 
+        currency: userSettings.currency 
+      });
+
+      const cumulativeIncome = activeTransactions.filter(t => t.type === 'income' && t.status === 'paid' && new Date(t.date) <= filters.endDate).reduce((acc, curr) => acc + curr.amount, 0);
+      const cumulativeExpense = activeTransactions.filter(t => t.type === 'expense' && t.status === 'paid' && new Date(t.date) <= filters.endDate).reduce((acc, curr) => acc + curr.amount, 0);
+      const saldoDoMes = cumulativeIncome - cumulativeExpense;
+
+      const reportIncome = filteredTransactions.filter(t => t.type === 'income' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0);
+      const reportExpense = filteredTransactions.filter(t => t.type === 'expense' && !t.ignored).reduce((acc, curr) => acc + curr.amount, 0);
+      const reportBalance = reportIncome - reportExpense;
+
+      const profileName = userSettings.userName?.trim() || auth.currentUser?.displayName || 'Dindin User';
+
+      const rows = filteredTransactions.map(t => {
+        const cat = getCategory(t.categoryId);
+        const type = t.type === 'income' ? 'Receita' : (t.type === 'expense' ? 'Despesa' : 'Transferência');
+        const status = t.status === 'paid' ? 'Pago' : 'Pendente';
+        
+        return [
+          format(parseISO(t.date), 'dd/MM/yyyy'),
+          t.description,
+          cat?.name || '',
+          type,
+          currencyFormatter.format(t.amount),
+          status,
+          t.observation || '-'
+        ];
+      });
+
+      const isSameMonthFilter = isSameMonth(filters.startDate, filters.endDate);
+      const pdfMonthKey = getMonthKey(filters.startDate);
+      const pdfOpeningEntry = isSameMonthFilter ? userSettings.openingBalances?.[pdfMonthKey] : undefined;
+      const hasOpeningEntry = Boolean(pdfOpeningEntry);
+      const pdfOpeningBalance = pdfOpeningEntry ? pdfOpeningEntry.amount : 0;
+      const pdfFinalBalance = pdfOpeningBalance + reportIncome - reportExpense;
+
+      const dateLocale = userSettings.language === 'en' ? enUS : userSettings.language === 'es' ? es : ptBR;
+      const currentMonthLabel = isSameMonthFilter 
+        ? format(filters.startDate, 'MMMM yyyy', { locale: dateLocale })
+        : `${format(filters.startDate, 'dd/MM/yyyy', { locale: dateLocale })} a ${format(filters.endDate, 'dd/MM/yyyy', { locale: dateLocale })}`;
+      const generatedAt = format(new Date(), 'dd/MM/yyyy HH:mm');
+      setPdfGeneratedAt(generatedAt);
+
+      setPdfExportProgress({
+        active: true,
+        percent: 24,
+        stepLabel: 'Montando capa executiva e infográfico financeiro...',
+        stage: 'cover',
+      });
+
+      // Aguarda atualização do logo/horário e montagem dos gráficos Recharts
+      await new Promise(resolve => setTimeout(resolve, 650));
+
+      const captureElementToCanvas = async (element: HTMLElement, backgroundColor: string) => {
+        const width = Math.max(element.offsetWidth || 0, element.scrollWidth || 0, 1020);
+        const height = Math.max(element.offsetHeight || 0, element.scrollHeight || 0, 1);
+
+        const runCapture = (pixelRatio: number, skipFonts: boolean) =>
+          toCanvas(element, {
+            cacheBust: true,
+            backgroundColor,
+            pixelRatio,
+            skipFonts,
+            width,
+            height,
+            style: {
+              position: 'relative',
+              left: '0',
+              top: '0',
+              margin: '0',
+              opacity: '1',
+              visibility: 'visible',
+              transform: 'none',
+            },
+          });
+
         try {
-          return await runCapture(2, true);
-        } catch (err2) {
-          console.warn('Retrying PDF capture with pixelRatio 1...', err2);
-          return await runCapture(1, true);
+          return await runCapture(2, false);
+        } catch (err) {
+          console.warn('Retrying PDF capture with skipFonts...', err);
+          try {
+            return await runCapture(2, true);
+          } catch (err2) {
+            console.warn('Retrying PDF capture with pixelRatio 1...', err2);
+            return await runCapture(1, true);
+          }
+        }
+      };
+
+      // Página 1: Capa Executiva com Infográfico Financeiro
+      const coverElement = document.getElementById('pdf-executive-cover');
+      if (coverElement) {
+        try {
+          const coverCanvas = await captureElementToCanvas(coverElement, '#f4f7fa');
+          if (coverCanvas.width > 0 && coverCanvas.height > 0) {
+            const coverImgData = coverCanvas.toDataURL('image/png', 1.0);
+            const pageW = doc.internal.pageSize.getWidth();
+            const pageH = doc.internal.pageSize.getHeight();
+            doc.addImage(coverImgData, 'PNG', 0, 0, pageW, pageH);
+            doc.addPage();
+          }
+        } catch (err) {
+          console.error('Não foi possível renderizar a capa executiva do PDF.', err);
         }
       }
-    };
 
-    // Página 1: Capa Executiva com Infográfico Financeiro
-    const coverElement = document.getElementById('pdf-executive-cover');
-    if (coverElement) {
-      try {
-        const coverCanvas = await captureElementToCanvas(coverElement, '#f4f7fa');
-        if (coverCanvas.width > 0 && coverCanvas.height > 0) {
-          const coverImgData = coverCanvas.toDataURL('image/png', 1.0);
-          const pageW = doc.internal.pageSize.getWidth();
-          const pageH = doc.internal.pageSize.getHeight();
-          doc.addImage(coverImgData, 'PNG', 0, 0, pageW, pageH);
-          doc.addPage();
-        }
-      } catch (err) {
-        console.error('Não foi possível renderizar a capa executiva do PDF.', err);
+      setPdfExportProgress({
+        active: true,
+        percent: 45,
+        stepLabel: 'Estruturando resumo e tabela de lançamentos...',
+        stage: 'table',
+      });
+      await new Promise(resolve => setTimeout(resolve, 40));
+
+      const autoTableMarginLR = 14;
+      const summaryBoxWidth = doc.internal.pageSize.getWidth() - autoTableMarginLR * 2;
+      const noteMaxWidth = summaryBoxWidth - 10;
+      const originText = pdfOpeningEntry?.source === 'import' ? 'Importação de extrato' : 'Definido manualmente';
+      const refText = pdfOpeningEntry?.referenceDate ? ` • Ref. ${pdfOpeningEntry.referenceDate}` : '';
+      const openingNoteText = hasOpeningEntry && pdfOpeningEntry
+        ? `Balanço do período (Receitas - Despesas): ${currencyFormatter.format(reportBalance)}   |   Saldo Inicial (${originText}${refText}) + Receitas - Despesas = Saldo Final`
+        : '';
+
+      let openingNoteLines: string[] = [];
+      if (openingNoteText) {
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.5);
+        openingNoteLines = doc.splitTextToSize(openingNoteText, noteMaxWidth);
       }
-    }
 
-    autoTable(doc, {
-      head: headers,
-      body: rows,
-      startY: hasOpeningEntry ? 82 : 75,
-      margin: { top: 48 }, // Increased to avoid overlap with headers on page 2+
-      theme: 'grid',
-      styles: {
-        fontSize: 8,
-        cellPadding: 3,
-        overflow: 'linebreak',
-        fontStyle: 'normal',
-      },
-      headStyles: {
-        fillColor: [139, 92, 246], // Purple color from the brand
-        textColor: 255,
-        fontStyle: 'bold',
-      },
-      alternateRowStyles: {
-        fillColor: [248, 250, 252], // Zebrado (slate-50)
-      },
-      didParseCell: (data) => {
-        if (data.section === 'body') {
-          const rawRow = filteredTransactions[data.row.index];
-          if (rawRow) {
-            // Column 'Valor' (index 4)
-            if (data.column.index === 4) {
-              if (rawRow.type === 'expense') {
-                data.cell.styles.textColor = [239, 68, 68]; // Red
-              } else if (rawRow.type === 'income') {
-                data.cell.styles.textColor = [34, 197, 94]; // Green
+      const noteLineHeight = 3.6;
+      const extraNoteHeight = openingNoteLines.length > 1 ? (openingNoteLines.length - 1) * noteLineHeight : 0;
+      const openingSummaryBoxHeight = 30 + extraNoteHeight;
+      const tableStartY = hasOpeningEntry ? 82 + extraNoteHeight : 75;
+
+      autoTable(doc, {
+        head: headers,
+        body: rows,
+        startY: tableStartY,
+        margin: { top: 48, left: autoTableMarginLR, right: autoTableMarginLR }, // Increased to avoid overlap with headers on page 2+
+        theme: 'grid',
+        styles: {
+          fontSize: 8,
+          cellPadding: 3,
+          overflow: 'linebreak',
+          fontStyle: 'normal',
+        },
+        headStyles: {
+          fillColor: [139, 92, 246], // Purple color from the brand
+          textColor: 255,
+          fontStyle: 'bold',
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252], // Zebrado (slate-50)
+        },
+        didParseCell: (data) => {
+          if (data.section === 'body') {
+            const rawRow = filteredTransactions[data.row.index];
+            if (rawRow) {
+              // Column 'Valor' (index 4)
+              if (data.column.index === 4) {
+                if (rawRow.type === 'expense') {
+                  data.cell.styles.textColor = [239, 68, 68]; // Red
+                } else if (rawRow.type === 'income') {
+                  data.cell.styles.textColor = [34, 197, 94]; // Green
+                }
               }
-            }
-            // Column 'Status' (index 5)
-            if (data.column.index === 5) {
-              if (rawRow.status === 'pending') {
-                data.cell.styles.textColor = [239, 68, 68]; // Red
-              } else if (rawRow.status === 'paid') {
-                data.cell.styles.textColor = [34, 197, 94]; // Green
+              // Column 'Status' (index 5)
+              if (data.column.index === 5) {
+                if (rawRow.status === 'pending') {
+                  data.cell.styles.textColor = [239, 68, 68]; // Red
+                } else if (rawRow.status === 'paid') {
+                  data.cell.styles.textColor = [34, 197, 94]; // Green
+                }
               }
             }
           }
-        }
-      },
-      didDrawPage: (data) => {
-        const pageWidth = doc.internal.pageSize.getWidth();
+        },
+        didDrawPage: (data) => {
+          const pageWidth = doc.internal.pageSize.getWidth();
 
-        // Logo / Title - Header Left
-        if (logoBase64 && logoWidth > 0 && logoHeight > 0) {
-          doc.addImage(logoBase64, 'PNG', data.settings.margin.left, 10, logoWidth, logoHeight);
-        } else {
-          doc.setFontSize(22);
-          doc.setTextColor(139, 92, 246); // Purple
-          doc.setFont('helvetica', 'bold');
-          doc.text('DINDIN', data.settings.margin.left, 20);
-        }
-
-        // Profile / User Name - Header Right
-        doc.setFontSize(11);
-        doc.setTextColor(100, 116, 139); // slate-500
-        doc.setFont('helvetica', 'bold');
-        doc.text(profileName, pageWidth - data.settings.margin.right, 20, { align: 'right' });
-        
-        doc.setFontSize(13);
-        doc.setTextColor(50, 50, 50);
-        doc.setFont('helvetica', 'normal');
-        doc.text(`Relatório de Transações - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`, data.settings.margin.left, 34);
-
-        if (data.pageNumber === 1) {
-           doc.setDrawColor(226, 232, 240); // zinc-200
-           doc.setFillColor(248, 250, 252); // slate-50
-           const w = pageWidth - data.settings.margin.left - data.settings.margin.right;
-           const boxHeight = hasOpeningEntry ? 30 : 20;
-           doc.roundedRect(data.settings.margin.left, 42, w, boxHeight, 2, 2, 'FD');
-           
-           const totalsY = 49;
-           const valY = 56;
-           
-           if (hasOpeningEntry && pdfOpeningEntry) {
-             doc.setFontSize(8);
-             doc.setTextColor(100, 116, 139); // slate-500
-             doc.text('SALDO INICIAL', data.settings.margin.left + 5, totalsY);
-             doc.text('(+) RECEITAS', data.settings.margin.left + w * 0.25 + 5, totalsY);
-             doc.text('(-) DESPESAS', data.settings.margin.left + w * 0.5 + 5, totalsY);
-             doc.text('(=) SALDO FINAL', data.settings.margin.left + w * 0.75 + 5, totalsY);
-
-             doc.setFontSize(10);
-             doc.setFont('helvetica', 'bold');
-             doc.setTextColor(15, 23, 42); // slate-900
-             doc.text(currencyFormatter.format(pdfOpeningBalance), data.settings.margin.left + 5, valY);
-
-             doc.setTextColor(34, 197, 94); // green-500
-             doc.text(currencyFormatter.format(reportIncome), data.settings.margin.left + w * 0.25 + 5, valY);
-
-             doc.setTextColor(239, 68, 68); // red-500
-             doc.text(currencyFormatter.format(reportExpense), data.settings.margin.left + w * 0.5 + 5, valY);
-
-             doc.setTextColor(pdfFinalBalance >= 0 ? 37 : 239, pdfFinalBalance >= 0 ? 99 : 68, pdfFinalBalance >= 0 ? 235 : 68);
-             doc.text(currencyFormatter.format(pdfFinalBalance), data.settings.margin.left + w * 0.75 + 5, valY);
-
-             doc.setDrawColor(226, 232, 240);
-             doc.line(data.settings.margin.left + 4, 61, data.settings.margin.left + w - 4, 61);
-
-             doc.setFont('helvetica', 'normal');
-             doc.setFontSize(7.5);
-             doc.setTextColor(100, 116, 139);
-             const originText = pdfOpeningEntry.source === 'import' ? 'Importação de extrato' : 'Definido manualmente';
-             const refText = pdfOpeningEntry.referenceDate ? ` • Ref. ${pdfOpeningEntry.referenceDate}` : '';
-             doc.text(
-               `Balanço do período (Receitas - Despesas): ${currencyFormatter.format(reportBalance)}   |   Saldo Inicial (${originText}${refText}) + Receitas - Despesas = Saldo Final`,
-               data.settings.margin.left + 5,
-               67
-             );
-           } else {
-             doc.setFontSize(8);
-             doc.setTextColor(100, 116, 139); // slate-500
-             doc.text('SALDO DO MÊS', data.settings.margin.left + 5, totalsY);
-             doc.text('RECEITAS', data.settings.margin.left + w * 0.25 + 5, totalsY);
-             doc.text('DESPESAS', data.settings.margin.left + w * 0.5 + 5, totalsY);
-             doc.text('BALANÇO MENSAL', data.settings.margin.left + w * 0.75 + 5, totalsY);
-             
-             doc.setFontSize(10);
-             doc.setFont('helvetica', 'bold');
-             doc.setTextColor(15, 23, 42); // slate-900
-             doc.text(currencyFormatter.format(saldoDoMes), data.settings.margin.left + 5, valY);
-             
-             doc.setTextColor(34, 197, 94); // green-500
-             doc.text(currencyFormatter.format(reportIncome), data.settings.margin.left + w * 0.25 + 5, valY);
-             
-             doc.setTextColor(239, 68, 68); // red-500
-             doc.text(currencyFormatter.format(reportExpense), data.settings.margin.left + w * 0.5 + 5, valY);
-             
-             doc.setTextColor(reportBalance >= 0 ? 34 : 239, reportBalance >= 0 ? 197 : 68, reportBalance >= 0 ? 94 : 68);
-             doc.text(currencyFormatter.format(reportBalance), data.settings.margin.left + w * 0.75 + 5, valY);
-             
-             doc.setFont('helvetica', 'normal');
-           }
-        }
-      }
-    });
-
-    const element = document.getElementById('pdf-report-charts');
-    const hasChartData =
-      expensesData.length > 0 ||
-      incomesData.length > 0 ||
-      tagsExpensesData.length > 0 ||
-      tagsIncomesData.length > 0;
-    if (element && hasChartData) {
-      await new Promise(resolve => setTimeout(resolve, 250));
-
-      const chartCards = Array.from(
-        element.querySelectorAll<HTMLElement>('[data-pdf-chart-card="true"]')
-      );
-
-      if (chartCards.length > 0) {
-        const margin = 14;
-        const pageWidth = doc.internal.pageSize.getWidth();
-        const pageHeight = doc.internal.pageSize.getHeight();
-        const pdfWidth = pageWidth - margin * 2;
-        const headerBottomY = 42;
-        const bottomLimitY = pageHeight - 18;
-        const gapBetweenCards = 6;
-
-        const drawChartsPageHeader = () => {
+          // Logo / Title - Header Left
           if (logoBase64 && logoWidth > 0 && logoHeight > 0) {
-            doc.addImage(logoBase64, 'PNG', margin, 10, logoWidth, logoHeight);
+            doc.addImage(logoBase64, 'PNG', data.settings.margin.left, 10, logoWidth, logoHeight);
           } else {
             doc.setFontSize(22);
-            doc.setTextColor(139, 92, 246);
+            doc.setTextColor(139, 92, 246); // Purple
             doc.setFont('helvetica', 'bold');
-            doc.text('DINDIN', margin, 20);
+            doc.text('DINDIN', data.settings.margin.left, 20);
           }
-          doc.setFontSize(11);
-          doc.setTextColor(100, 116, 139);
-          doc.setFont('helvetica', 'bold');
-          doc.text(profileName, pageWidth - margin, 20, { align: 'right' });
 
+          // Profile / User Name - Header Right
+          doc.setFontSize(11);
+          doc.setTextColor(100, 116, 139); // slate-500
+          doc.setFont('helvetica', 'bold');
+          doc.text(profileName, pageWidth - data.settings.margin.right, 20, { align: 'right' });
+          
           doc.setFontSize(13);
           doc.setTextColor(50, 50, 50);
           doc.setFont('helvetica', 'normal');
-          doc.text(
-            `Gráficos do Relatório - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`,
-            margin,
-            34
-          );
-        };
+          doc.text(`Relatório de Transações - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`, data.settings.margin.left, 34);
 
-        let hasStartedChartsPage = false;
-        let currentY = headerBottomY;
+          if (data.pageNumber === 1) {
+             doc.setDrawColor(226, 232, 240); // zinc-200
+             doc.setFillColor(248, 250, 252); // slate-50
+             const w = pageWidth - data.settings.margin.left - data.settings.margin.right;
+             const boxHeight = hasOpeningEntry ? openingSummaryBoxHeight : 20;
+             doc.roundedRect(data.settings.margin.left, 42, w, boxHeight, 2, 2, 'FD');
+             
+             const totalsY = 49;
+             const valY = 56;
+             
+             if (hasOpeningEntry && pdfOpeningEntry) {
+               doc.setFontSize(8);
+               doc.setTextColor(100, 116, 139); // slate-500
+               doc.text('SALDO INICIAL', data.settings.margin.left + 5, totalsY);
+               doc.text('(+) RECEITAS', data.settings.margin.left + w * 0.25 + 5, totalsY);
+               doc.text('(-) DESPESAS', data.settings.margin.left + w * 0.5 + 5, totalsY);
+               doc.text('(=) SALDO FINAL', data.settings.margin.left + w * 0.75 + 5, totalsY);
 
-        for (const cardEl of chartCards) {
-          try {
-            const cardCanvas = await captureElementToCanvas(cardEl, '#ffffff');
-            if (cardCanvas.width <= 0 || cardCanvas.height <= 0) continue;
+               doc.setFontSize(10);
+               doc.setFont('helvetica', 'bold');
+               doc.setTextColor(15, 23, 42); // slate-900
+               doc.text(currencyFormatter.format(pdfOpeningBalance), data.settings.margin.left + 5, valY);
 
-            const cardImgData = cardCanvas.toDataURL('image/png', 1.0);
-            const maxSingleCardH = bottomLimitY - headerBottomY;
-            let drawW = pdfWidth;
-            let drawH = (cardCanvas.height * pdfWidth) / cardCanvas.width;
+               doc.setTextColor(34, 197, 94); // green-500
+               doc.text(currencyFormatter.format(reportIncome), data.settings.margin.left + w * 0.25 + 5, valY);
 
-            if (drawH > maxSingleCardH) {
-              drawH = maxSingleCardH;
-              drawW = (cardCanvas.width * maxSingleCardH) / cardCanvas.height;
+               doc.setTextColor(239, 68, 68); // red-500
+               doc.text(currencyFormatter.format(reportExpense), data.settings.margin.left + w * 0.5 + 5, valY);
+
+               doc.setTextColor(pdfFinalBalance >= 0 ? 37 : 239, pdfFinalBalance >= 0 ? 99 : 68, pdfFinalBalance >= 0 ? 235 : 68);
+               doc.text(currencyFormatter.format(pdfFinalBalance), data.settings.margin.left + w * 0.75 + 5, valY);
+
+               doc.setDrawColor(226, 232, 240);
+               doc.line(data.settings.margin.left + 4, 61, data.settings.margin.left + w - 4, 61);
+
+               doc.setFont('helvetica', 'normal');
+               doc.setFontSize(7.5);
+               doc.setTextColor(100, 116, 139);
+               const linesToDraw = openingNoteLines.length > 0
+                 ? openingNoteLines
+                 : doc.splitTextToSize(openingNoteText, w - 10);
+               linesToDraw.forEach((line: string, idx: number) => {
+                 doc.text(line, data.settings.margin.left + 5, 67 + idx * noteLineHeight);
+               });
+             } else {
+               doc.setFontSize(8);
+               doc.setTextColor(100, 116, 139); // slate-500
+               doc.text('SALDO DO MÊS', data.settings.margin.left + 5, totalsY);
+               doc.text('RECEITAS', data.settings.margin.left + w * 0.25 + 5, totalsY);
+               doc.text('DESPESAS', data.settings.margin.left + w * 0.5 + 5, totalsY);
+               doc.text('BALANÇO MENSAL', data.settings.margin.left + w * 0.75 + 5, totalsY);
+               
+               doc.setFontSize(10);
+               doc.setFont('helvetica', 'bold');
+               doc.setTextColor(15, 23, 42); // slate-900
+               doc.text(currencyFormatter.format(saldoDoMes), data.settings.margin.left + 5, valY);
+               
+               doc.setTextColor(34, 197, 94); // green-500
+               doc.text(currencyFormatter.format(reportIncome), data.settings.margin.left + w * 0.25 + 5, valY);
+               
+               doc.setTextColor(239, 68, 68); // red-500
+               doc.text(currencyFormatter.format(reportExpense), data.settings.margin.left + w * 0.5 + 5, valY);
+               
+               doc.setTextColor(reportBalance >= 0 ? 34 : 239, reportBalance >= 0 ? 197 : 68, reportBalance >= 0 ? 94 : 68);
+               doc.text(currencyFormatter.format(reportBalance), data.settings.margin.left + w * 0.75 + 5, valY);
+               
+               doc.setFont('helvetica', 'normal');
+             }
+          }
+        }
+      });
+
+      const element = document.getElementById('pdf-report-charts');
+      const hasChartData =
+        expensesData.length > 0 ||
+        incomesData.length > 0 ||
+        tagsExpensesData.length > 0 ||
+        tagsIncomesData.length > 0;
+      if (element && hasChartData) {
+        setPdfExportProgress({
+          active: true,
+          percent: 56,
+          stepLabel: 'Preparando gráficos e análises visuais...',
+          stage: 'charts',
+        });
+        await new Promise(resolve => setTimeout(resolve, 250));
+
+        const chartCards = Array.from(
+          element.querySelectorAll<HTMLElement>('[data-pdf-chart-card="true"]')
+        );
+
+        if (chartCards.length > 0) {
+          const margin = 14;
+          const pageWidth = doc.internal.pageSize.getWidth();
+          const pageHeight = doc.internal.pageSize.getHeight();
+          const pdfWidth = pageWidth - margin * 2;
+          const headerBottomY = 42;
+          const bottomLimitY = pageHeight - 18;
+          const gapBetweenCards = 6;
+
+          const drawChartsPageHeader = () => {
+            if (logoBase64 && logoWidth > 0 && logoHeight > 0) {
+              doc.addImage(logoBase64, 'PNG', margin, 10, logoWidth, logoHeight);
+            } else {
+              doc.setFontSize(22);
+              doc.setTextColor(139, 92, 246);
+              doc.setFont('helvetica', 'bold');
+              doc.text('DINDIN', margin, 20);
             }
+            doc.setFontSize(11);
+            doc.setTextColor(100, 116, 139);
+            doc.setFont('helvetica', 'bold');
+            doc.text(profileName, pageWidth - margin, 20, { align: 'right' });
 
-            if (!hasStartedChartsPage) {
-              doc.addPage();
-              drawChartsPageHeader();
-              hasStartedChartsPage = true;
-              currentY = headerBottomY;
-            } else if (currentY + drawH > bottomLimitY) {
-              doc.addPage();
-              drawChartsPageHeader();
-              currentY = headerBottomY;
+            doc.setFontSize(13);
+            doc.setTextColor(50, 50, 50);
+            doc.setFont('helvetica', 'normal');
+            doc.text(
+              `Gráficos do Relatório - ${currentMonthLabel.charAt(0).toUpperCase() + currentMonthLabel.slice(1)}`,
+              margin,
+              34
+            );
+          };
+
+          let hasStartedChartsPage = false;
+          let currentY = headerBottomY;
+
+          for (let cardIndex = 0; cardIndex < chartCards.length; cardIndex++) {
+            const cardEl = chartCards[cardIndex];
+            const chartPercent = 58 + Math.round(((cardIndex + 1) / chartCards.length) * 32);
+            setPdfExportProgress({
+              active: true,
+              percent: chartPercent,
+              stepLabel: `Renderizando gráficos (${cardIndex + 1} de ${chartCards.length})...`,
+              stage: 'charts',
+            });
+
+            try {
+              const cardCanvas = await captureElementToCanvas(cardEl, '#ffffff');
+              if (cardCanvas.width <= 0 || cardCanvas.height <= 0) continue;
+
+              const cardImgData = cardCanvas.toDataURL('image/png', 1.0);
+              const maxSingleCardH = bottomLimitY - headerBottomY;
+              let drawW = pdfWidth;
+              let drawH = (cardCanvas.height * pdfWidth) / cardCanvas.width;
+
+              if (drawH > maxSingleCardH) {
+                drawH = maxSingleCardH;
+                drawW = (cardCanvas.width * maxSingleCardH) / cardCanvas.height;
+              }
+
+              if (!hasStartedChartsPage) {
+                doc.addPage();
+                drawChartsPageHeader();
+                hasStartedChartsPage = true;
+                currentY = headerBottomY;
+              } else if (currentY + drawH > bottomLimitY) {
+                doc.addPage();
+                drawChartsPageHeader();
+                currentY = headerBottomY;
+              }
+
+              const drawX = margin + (pdfWidth - drawW) / 2;
+              doc.addImage(cardImgData, 'PNG', drawX, currentY, drawW, drawH);
+              currentY += drawH + gapBetweenCards;
+            } catch (err) {
+              console.warn('Could not render chart card', err);
             }
-
-            const drawX = margin + (pdfWidth - drawW) / 2;
-            doc.addImage(cardImgData, 'PNG', drawX, currentY, drawW, drawH);
-            currentY += drawH + gapBetweenCards;
-          } catch (err) {
-            console.warn('Could not render chart card', err);
           }
         }
       }
-    }
 
-    const pageCount = (doc as any).internal.getNumberOfPages();
-    for (let i = 1; i <= pageCount; i++) {
-        doc.setPage(i);
-        const str = `Página ${i} de ${pageCount}`;
-        doc.setFontSize(8);
-        doc.setTextColor(150, 150, 150);
-        doc.setFont('helvetica', 'normal');
-        const pageSize = doc.internal.pageSize;
-        const pageHeight = pageSize.height ? pageSize.height : pageSize.getHeight();
-        const margin = 14; 
-        
-        doc.text(str, margin, pageHeight - 10);
-        doc.text(`Gerado em: ${generatedAt}`, pageSize.width - margin - 40, pageHeight - 10);
-    }
+      setPdfExportProgress({
+        active: true,
+        percent: 94,
+        stepLabel: 'Finalizando paginação e preparando download...',
+        stage: 'finalize',
+      });
 
-    toast.dismiss(toastId);
-    doc.save(`relatorio_dindin_${format(selectedDate, 'yyyy_MM')}.pdf`);
+      const pageCount = (doc as any).internal.getNumberOfPages();
+      for (let i = 1; i <= pageCount; i++) {
+          doc.setPage(i);
+          const str = `Página ${i} de ${pageCount}`;
+          doc.setFontSize(8);
+          doc.setTextColor(150, 150, 150);
+          doc.setFont('helvetica', 'normal');
+          const pageSize = doc.internal.pageSize;
+          const pageHeight = pageSize.height ? pageSize.height : pageSize.getHeight();
+          const margin = 14; 
+          
+          doc.text(str, margin, pageHeight - 10);
+          doc.text(`Gerado em: ${generatedAt}`, pageSize.width - margin - 40, pageHeight - 10);
+      }
+
+      doc.save(`relatorio_dindin_${format(selectedDate, 'yyyy_MM')}.pdf`);
+
+      setPdfExportProgress({
+        active: true,
+        percent: 100,
+        stepLabel: 'Relatório PDF exportado com sucesso!',
+        stage: 'done',
+      });
+      setTimeout(() => {
+        setPdfExportProgress(prev => (prev.stage === 'done' ? { ...prev, active: false } : prev));
+      }, 1900);
+    } catch (err) {
+      console.error('Erro ao gerar relatório PDF:', err);
+      toast.error('Não foi possível gerar o relatório PDF.');
+      setPdfExportProgress(prev => ({ ...prev, active: false }));
+    }
   };
 
   const confirmDelete = async (type: 'single' | 'future' | 'all') => {
@@ -878,8 +971,160 @@ export const Transactions = () => {
     return results;
   }, [transactions, filteredTransactions, currentOpeningEntry, filters.startDate]);
 
+  const periodDisplayLabel = isSameMonth(filters.startDate, filters.endDate) &&
+    filters.startDate.getTime() === startOfMonth(filters.startDate).getTime() &&
+    filters.endDate.getTime() === endOfMonth(filters.endDate).getTime()
+    ? (() => {
+        const formatted = format(filters.startDate, 'MMMM yyyy', { locale: userSettings.language === 'en' ? enUS : userSettings.language === 'es' ? es : ptBR });
+        return formatted.charAt(0).toUpperCase() + formatted.slice(1);
+      })()
+    : `${format(filters.startDate, 'dd/MM/yyyy')} a ${format(filters.endDate, 'dd/MM/yyyy')}`;
+
   return (
-    <div className="max-w-7xl mx-auto pb-20 md:pb-0 md:h-full md:flex md:flex-col md:overflow-hidden space-y-6">
+    <div
+      className={cn(
+        "md:h-full md:flex md:flex-col md:overflow-hidden transition-all duration-300",
+        isFocusMode
+          ? "max-w-none w-full mx-0 pb-4 md:pb-0 space-y-3"
+          : "max-w-7xl mx-auto pb-20 md:pb-0 space-y-6"
+      )}
+    >
+      <ImportDataDialog open={isImportCsvOpen} onOpenChange={setIsImportCsvOpen} />
+
+      {isFocusMode ? (
+        <div className="shrink-0 sticky top-0 z-30 rounded-2xl bg-white/95 dark:bg-[#2C2C2E]/95 backdrop-blur-xl border border-zinc-200/80 dark:border-zinc-700/80 shadow-md px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => {
+                  const prev = new Date(selectedDate);
+                  prev.setMonth(prev.getMonth() - 1);
+                  setSelectedDate(prev);
+                }}
+                className="p-1.5 hover:bg-[#8B5CF6]/10 rounded-full transition-colors"
+                title="Mês anterior"
+              >
+                <ChevronLeft className="w-4 h-4 text-[#8B5CF6]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsMonthPickerOpen(true)}
+                className="text-[#8B5CF6] font-semibold text-xs sm:text-sm text-center cursor-pointer select-none hover:bg-[#8B5CF6]/10 transition-colors border border-[#8B5CF6]/60 rounded-full px-3 py-1"
+              >
+                {periodDisplayLabel}
+              </button>
+              <button
+                onClick={() => {
+                  const next = new Date(selectedDate);
+                  next.setMonth(next.getMonth() + 1);
+                  setSelectedDate(next);
+                }}
+                className="p-1.5 hover:bg-[#8B5CF6]/10 rounded-full transition-colors"
+                title="Próximo mês"
+              >
+                <ChevronRight className="w-4 h-4 text-[#8B5CF6]" />
+              </button>
+            </div>
+
+            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800 px-2.5 py-1 rounded-full shrink-0">
+              {filteredTransactions.length} {filteredTransactions.length === 1 ? 'item' : 'itens'}
+            </span>
+
+            <div className="hidden xl:flex items-center gap-3 text-xs pl-2 border-l border-zinc-200 dark:border-zinc-700">
+              <span className="text-[#01bfa5] font-semibold">+{formatCurrency(totalIncome)}</span>
+              <span className="text-[#ee5350] font-semibold">-{formatCurrency(totalExpense)}</span>
+              <span className="text-[#50A2FF] font-semibold">Saldo: {formatCurrency(statementBalance)}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 ml-auto">
+            <div className="hidden sm:flex items-center gap-1 bg-zinc-100 dark:bg-zinc-900 p-0.5 rounded-full border border-zinc-200 dark:border-zinc-800">
+              <Button
+                variant={filters.type === 'all' ? 'secondary' : 'ghost'}
+                size="sm"
+                className="rounded-full h-7 px-2.5 text-xs"
+                onClick={() => setFilters(prev => ({ ...prev, type: 'all' }))}
+              >
+                {t('all')}
+              </Button>
+              <Button
+                variant={filters.type === 'income' ? 'secondary' : 'ghost'}
+                size="sm"
+                className="rounded-full h-7 px-2.5 text-xs"
+                onClick={() => setFilters(prev => ({ ...prev, type: 'income' }))}
+              >
+                {t('incomes')}
+              </Button>
+              <Button
+                variant={filters.type === 'expense' ? 'secondary' : 'ghost'}
+                size="sm"
+                className="rounded-full h-7 px-2.5 text-xs"
+                onClick={() => setFilters(prev => ({ ...prev, type: 'expense' }))}
+              >
+                {t('expenses')}
+              </Button>
+            </div>
+
+            <TransactionFilterDialog
+              categories={categories}
+              tags={tags}
+              costCenters={costCenters}
+              accounts={piggyBank}
+              currentFilters={filters}
+              onApply={(newFilters) => setFilters(newFilters)}
+            />
+
+            <div className="relative w-40 sm:w-56">
+              <Search className="absolute left-2.5 top-2 h-3.5 w-3.5 text-zinc-500" />
+              <Input
+                placeholder="Buscar..."
+                className="h-8 pl-8 pr-7 text-xs rounded-full bg-zinc-50 dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              {searchTerm && (
+                <button onClick={() => setSearchTerm('')} className="absolute right-2.5 top-2">
+                  <X className="h-3.5 w-3.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100" />
+                </button>
+              )}
+            </div>
+
+            <NewTransactionDialog
+              open={isNewDialogOpen}
+              onOpenChange={(open) => {
+                setIsNewDialogOpen(open);
+                if (!open) setEditingTransactionId(undefined);
+              }}
+              initialDate={(location.state as any)?.date}
+              initialType={newTransactionType}
+              transactionId={editingTransactionId}
+            />
+
+            {isSelectionMode && selectedTransactionIds.length > 0 && (
+              <Button
+                variant="destructive"
+                size="sm"
+                className="rounded-full h-8 px-3 text-xs bg-red-500 hover:bg-red-600 gap-1"
+                onClick={handleDeleteSelected}
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Excluir ({selectedTransactionIds.length})</span>
+              </Button>
+            )}
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setIsFocusMode(false)}
+              title="Restaurar visualização padrão (Esc)"
+              className="rounded-full h-8 px-3 text-xs gap-1.5 bg-[#8B5CF6]/10 hover:bg-[#8B5CF6]/20 text-[#8B5CF6] dark:text-[#a78bfa] border-[#8B5CF6]/30 font-semibold"
+            >
+              <Minimize2 className="w-3.5 h-3.5" />
+              <span>Sair do Modo Foco</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
       <div className="shrink-0 space-y-6">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 py-4 -mt-4 -mx-4 md:-mx-0 px-4 md:px-0">
         <div className="flex flex-col md:flex-row md:items-center gap-4">
@@ -900,12 +1145,9 @@ export const Transactions = () => {
               {isSameMonth(filters.startDate, filters.endDate) && 
                filters.startDate.getTime() === startOfMonth(filters.startDate).getTime() && 
                filters.endDate.getTime() === endOfMonth(filters.endDate).getTime() ? (
-                (() => {
-                  const formatted = format(filters.startDate, 'MMMM yyyy', { locale: userSettings.language === 'en' ? enUS : userSettings.language === 'es' ? es : ptBR });
-                  return formatted.charAt(0).toUpperCase() + formatted.slice(1);
-                })()
+                periodDisplayLabel
               ) : (
-                <span className="text-sm">{`${format(filters.startDate, 'dd/MM/yyyy')} a ${format(filters.endDate, 'dd/MM/yyyy')}`}</span>
+                <span className="text-sm">{periodDisplayLabel}</span>
               )}
             </div>
 
@@ -1008,8 +1250,6 @@ export const Transactions = () => {
                    <span className="hidden sm:inline">{isSelectionMode ? 'Cancelar Seleção' : 'Selecionar'}</span>
                  </Button>
 
-                <ImportDataDialog open={isImportCsvOpen} onOpenChange={setIsImportCsvOpen} />
-                
                 <Button 
                   variant="outline" 
                   size="sm" 
@@ -1038,6 +1278,17 @@ export const Transactions = () => {
                     </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
+
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={toggleFocusMode}
+                  title="Expandir tabela (Modo Foco)"
+                  className="rounded-full gap-2 border-zinc-200 dark:border-zinc-800 h-9 hover:border-[#8B5CF6]/50 hover:text-[#8B5CF6]"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  <span className="hidden xl:inline">Modo Foco</span>
+                </Button>
               </div>
             </div>
           </div>
@@ -1158,6 +1409,7 @@ export const Transactions = () => {
         </Card>
       </div>
       </div>
+      )}
 
       <Card className="rounded-2xl border-none shadow-sm bg-white dark:bg-[#2C2C2E] md:flex-1 md:min-h-0 md:flex md:flex-col">
         {/* Mobile List View */}
@@ -1854,6 +2106,105 @@ export const Transactions = () => {
       </Dialog>
 
       <OpeningBalanceCleanupDialog open={isCleanupOpen} onOpenChange={setIsCleanupOpen} />
+
+      {pdfExportProgress.active && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-20 md:bottom-6 right-4 left-4 sm:left-auto sm:w-[390px] z-50 rounded-2xl bg-white/95 dark:bg-[#2c2c2e]/95 backdrop-blur-xl border border-zinc-200/90 dark:border-zinc-700/80 shadow-2xl p-4 space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-300"
+        >
+          <div className="flex items-center gap-3">
+            <div
+              className={cn(
+                "w-10 h-10 rounded-xl flex items-center justify-center shrink-0 border transition-colors duration-300",
+                pdfExportProgress.stage === 'done'
+                  ? "bg-[#01bfa5]/15 border-[#01bfa5]/30 text-[#01bfa5]"
+                  : "bg-gradient-to-br from-[#8B5CF6]/15 via-[#50A2FF]/15 to-[#01bfa5]/15 border-[#8B5CF6]/25 text-[#8B5CF6] dark:text-[#a78bfa]"
+              )}
+            >
+              {pdfExportProgress.stage === 'done' ? (
+                <CheckCircle2 className="w-5 h-5" />
+              ) : (
+                <Sparkles className="w-5 h-5 animate-pulse" />
+              )}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
+                  {pdfExportProgress.stage === 'done' ? 'Relatório PDF pronto!' : 'Gerando Relatório Dindin'}
+                </p>
+                <span
+                  className={cn(
+                    "text-xs font-bold tabular-nums shrink-0 transition-colors duration-300",
+                    pdfExportProgress.stage === 'done'
+                      ? "text-[#01bfa5]"
+                      : "text-[#8B5CF6] dark:text-[#a78bfa]"
+                  )}
+                >
+                  {pdfExportProgress.percent}%
+                </span>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                {pdfExportProgress.stepLabel}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-2.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800/90 overflow-hidden p-0.5 border border-zinc-200/70 dark:border-zinc-700/60">
+            <div
+              className={cn(
+                "h-full rounded-full transition-all duration-500 ease-out relative overflow-hidden",
+                pdfExportProgress.stage === 'done'
+                  ? "bg-gradient-to-r from-[#01bfa5] to-[#10b981]"
+                  : "bg-gradient-to-r from-[#8B5CF6] via-[#50A2FF] to-[#01bfa5]"
+              )}
+              style={{ width: `${pdfExportProgress.percent}%` }}
+            >
+              {pdfExportProgress.stage !== 'done' && (
+                <div className="absolute inset-0 bg-white/25 animate-pulse" />
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 text-[11px] font-medium pt-0.5">
+            {[
+              { key: 'cover', label: 'Capa', min: 20, doneAt: 45 },
+              { key: 'table', label: 'Tabela', min: 45, doneAt: 56 },
+              { key: 'charts', label: 'Gráficos', min: 56, doneAt: 94 },
+              { key: 'done', label: 'PDF', min: 94, doneAt: 100 },
+            ].map((step) => {
+              const isCompleted = pdfExportProgress.percent >= step.doneAt || pdfExportProgress.stage === 'done';
+              const isCurrent = !isCompleted && pdfExportProgress.percent >= step.min;
+              return (
+                <div key={step.key} className="flex items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "w-2 h-2 rounded-full transition-all duration-300",
+                      isCompleted
+                        ? "bg-[#01bfa5]"
+                        : isCurrent
+                        ? "bg-[#8B5CF6] ring-4 ring-[#8B5CF6]/20 animate-pulse"
+                        : "bg-zinc-300 dark:bg-zinc-600"
+                    )}
+                  />
+                  <span
+                    className={cn(
+                      "transition-colors duration-300",
+                      isCompleted
+                        ? "text-zinc-700 dark:text-zinc-200"
+                        : isCurrent
+                        ? "text-[#8B5CF6] dark:text-[#a78bfa] font-semibold"
+                        : "text-zinc-400 dark:text-zinc-500"
+                    )}
+                  >
+                    {step.label}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Container Oculto para exportação PDF */}
       <div 
