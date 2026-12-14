@@ -1,6 +1,6 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
-import { LayoutDashboard, ArrowRightLeft, Wallet, CreditCard, PieChart, Target, Settings, LogOut, Calculator, ShieldAlert, Calendar, MoreHorizontal, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Tags, Hash, TrendingUp, UploadCloud, DownloadCloud, Bookmark, Tag, BarChart3, Coins, ClipboardList, Info, Sun, Moon, Lightbulb, Eye, EyeOff, Bell, Search, User, Share2, AlertTriangle, Users, Briefcase } from 'lucide-react';
+import { LayoutDashboard, ArrowRightLeft, Wallet, CreditCard, PieChart, Target, Settings, LogOut, Calculator, ShieldAlert, Calendar, MoreHorizontal, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, Tags, Hash, TrendingUp, UploadCloud, DownloadCloud, Bookmark, Tag, BarChart3, Coins, ClipboardList, Info, Sun, Moon, Lightbulb, Eye, EyeOff, Bell, Search, User, Share2, AlertTriangle, Users, Briefcase, Pin } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { auth } from '../lib/firebase';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -15,18 +15,73 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { useNavigate } from 'react-router';
 
 interface SidebarProps {
-  isCollapsed: boolean;
-  setIsCollapsed: (value: boolean) => void;
+  isPinned: boolean;
+  setIsPinned: (value: boolean) => void;
 }
 
-export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
+export const Sidebar = ({ isPinned, setIsPinned }: SidebarProps) => {
   const location = useLocation();
   const navigate = useNavigate();
   const [isAdmin, setIsAdmin] = useState(false);
   const [isLogoutDialogOpen, setIsLogoutDialogOpen] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
+  const isPointerInsideRef = useRef(false);
+  const hoverTimeoutRef = useRef<number | null>(null);
+  const hasOpenMenuRef = useRef(false);
+
   const { userSettings, setIsTipsOpen, updateUserSettings, activeTransactions } = useAppStore();
   const { t } = useTranslation(userSettings.language);
   const { theme, setTheme } = useTheme();
+
+  const hasOpenMenu = isNotificationsOpen || isMoreMenuOpen || isProfileMenuOpen || isLogoutDialogOpen;
+  const isCollapsed = !isPinned && !isHovered && !hasOpenMenu;
+
+  useEffect(() => {
+    hasOpenMenuRef.current = hasOpenMenu;
+    if (!hasOpenMenu && !isPinned && !isPointerInsideRef.current) {
+      if (hoverTimeoutRef.current) window.clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = window.setTimeout(() => {
+        if (!isPointerInsideRef.current && !hasOpenMenuRef.current) {
+          setIsHovered(false);
+        }
+      }, 160);
+    }
+  }, [hasOpenMenu, isPinned]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimeoutRef.current) {
+        window.clearTimeout(hoverTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const handleMouseEnter = () => {
+    isPointerInsideRef.current = true;
+    if (hoverTimeoutRef.current) {
+      window.clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    if (!isPinned) {
+      setIsHovered(true);
+    }
+  };
+
+  const handleMouseLeave = () => {
+    isPointerInsideRef.current = false;
+    if (isPinned) return;
+    if (hoverTimeoutRef.current) {
+      window.clearTimeout(hoverTimeoutRef.current);
+    }
+    hoverTimeoutRef.current = window.setTimeout(() => {
+      if (!isPointerInsideRef.current && !hasOpenMenuRef.current) {
+        setIsHovered(false);
+      }
+    }, 160);
+  };
 
   const isFemale = userSettings.gender === 'female' || (!userSettings.gender && userSettings.userName?.trim().split(' ')[0].toLowerCase().endsWith('a'));
 
@@ -98,7 +153,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
           <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1 h-6 bg-purple-600 rounded-r-full" />
         )}
         <item.icon className={cn("w-5 h-5 shrink-0", isSubmenu && "w-4 h-4", isActive && "text-purple-600 dark:text-[#c27aff]")} />
-        {!isCollapsed && <span>{item.label}</span>}
+        {!isCollapsed && <span className="whitespace-nowrap truncate">{item.label}</span>}
       </Link>
     );
 
@@ -119,16 +174,64 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
   };
 
   return (
-    <aside className={cn(
-      "bg-white dark:bg-[#2c2c2e] border-r border-zinc-200 dark:border-zinc-800 h-screen flex flex-col fixed left-0 top-0 z-40 transition-all duration-300 ease-in-out",
-      isCollapsed ? "w-20" : "w-64"
-    )}>
-      <button 
-        onClick={() => setIsCollapsed(!isCollapsed)}
-        className="absolute -right-3 top-8 bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-full p-1 shadow-sm hover:bg-zinc-50 dark:hover:bg-zinc-700 transition-colors z-50"
-      >
-        {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-      </button>
+    <aside
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
+      className={cn(
+        "bg-white dark:bg-[#2c2c2e] border-r border-zinc-200 dark:border-zinc-800 h-screen flex flex-col fixed left-0 top-0 z-40 transition-all duration-300 ease-in-out",
+        isCollapsed ? "w-20" : "w-64",
+        !isPinned && !isCollapsed && "shadow-2xl"
+      )}
+    >
+      <div className="absolute -right-3 top-7 z-50">
+        <TooltipProvider delay={150}>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isPinned) {
+                      setIsPinned(false);
+                      setIsHovered(false);
+                    } else {
+                      setIsPinned(true);
+                    }
+                  }}
+                  aria-label={
+                    isPinned
+                      ? 'Recolher menu e ativar modo automático'
+                      : 'Fixar menu lateral aberto'
+                  }
+                  className={cn(
+                    "w-6 h-6 rounded-full flex items-center justify-center bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 shadow-md transition-colors",
+                    isPinned
+                      ? "text-zinc-600 dark:text-zinc-300 hover:text-purple-600 dark:hover:text-[#c27aff] hover:border-purple-400"
+                      : !isCollapsed
+                        ? "text-purple-600 dark:text-[#c27aff] border-purple-300 dark:border-purple-700/60 hover:bg-purple-50 dark:hover:bg-zinc-700"
+                        : "text-zinc-600 dark:text-zinc-300 hover:text-purple-600 dark:hover:text-[#c27aff] hover:border-purple-400"
+                  )}
+                >
+                  {isPinned ? (
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  ) : isCollapsed ? (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  ) : (
+                    <Pin className="w-3 h-3 rotate-45" />
+                  )}
+                </button>
+              }
+            />
+            <TooltipContent side="right">
+              {isPinned
+                ? 'Recolher menu (ativar modo automático)'
+                : isCollapsed
+                  ? 'Expandir e fixar menu'
+                  : 'Fixar menu aberto'}
+            </TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
+      </div>
 
       <div className={cn("p-6 flex items-center", isCollapsed ? "justify-center" : "justify-start")}>
         {isCollapsed ? (
@@ -206,7 +309,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
                 {userSettings.showValues ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
               </Button>
 
-              <DropdownMenu>
+              <DropdownMenu open={isNotificationsOpen} onOpenChange={setIsNotificationsOpen}>
                 <DropdownMenuTrigger className="rounded-full relative h-8 w-8 flex items-center justify-center hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-all duration-300 hover:scale-[1.1]" title="Notificações">
                   <Bell className="w-4 h-4 text-zinc-600 dark:text-zinc-400" />
                   {pendingAlerts > 0 && (
@@ -278,7 +381,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
 
           {/* Mais Menu */}
           <div className="pt-2">
-            <DropdownMenu>
+            <DropdownMenu open={isMoreMenuOpen} onOpenChange={setIsMoreMenuOpen}>
               <DropdownMenuTrigger
                 nativeButton={false}
                 render={
@@ -327,7 +430,7 @@ export const Sidebar = ({ isCollapsed, setIsCollapsed }: SidebarProps) => {
       </div>
 
       <div className="p-4 border-t border-zinc-200 dark:border-zinc-800">
-        <DropdownMenu>
+        <DropdownMenu open={isProfileMenuOpen} onOpenChange={setIsProfileMenuOpen}>
           <DropdownMenuTrigger className="w-full flex items-center justify-between p-2.5 rounded-lg text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-[#3d3d3e] transition-colors" title="Perfil do Usuário">
             <div className="flex items-center gap-3 w-full">
               <Avatar className="h-8 w-8 shrink-0">

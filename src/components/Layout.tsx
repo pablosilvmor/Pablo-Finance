@@ -36,7 +36,22 @@ export const Layout = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { updateUserSettings } = useAppStore();
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isSidebarPinned, setIsSidebarPinned] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('dindin-sidebar-mode') === 'pinned';
+    } catch {
+      return false;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('dindin-sidebar-mode', isSidebarPinned ? 'pinned' : 'auto');
+    } catch {
+      // ignore storage errors
+    }
+  }, [isSidebarPinned]);
+
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isNewTransactionOpen, setIsNewTransactionOpen] = useState(false);
@@ -114,12 +129,12 @@ export const Layout = () => {
     <div className="min-h-screen bg-background flex overflow-hidden">
       {!isFocusMode && (
         <div className="hidden md:block">
-          <Sidebar isCollapsed={isSidebarCollapsed} setIsCollapsed={setIsSidebarCollapsed} />
+          <Sidebar isPinned={isSidebarPinned} setIsPinned={setIsSidebarPinned} />
         </div>
       )}
       <div className={cn(
         "flex-1 flex flex-col w-full h-screen transition-all duration-300 ease-in-out relative overflow-hidden",
-        isFocusMode ? "md:ml-0" : (isSidebarCollapsed ? "md:ml-20" : "md:ml-64")
+        isFocusMode ? "md:ml-0" : (isSidebarPinned ? "md:ml-64" : "md:ml-20")
       )}>
         {!isFocusMode && (
           <div className="md:hidden">

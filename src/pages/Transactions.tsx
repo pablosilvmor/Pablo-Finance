@@ -265,11 +265,12 @@ export const Transactions = () => {
       const cat = categories.find(c => c.id === curr.categoryId);
       const name = cat?.name || 'Sem categoria';
       const color = cat?.color || '#cbd5e1';
+      const icon = cat?.icon;
       const existing = acc.find((item: any) => item.name === name);
       if (existing) {
         existing.value += curr.amount;
       } else {
-        acc.push({ name, value: curr.amount, color });
+        acc.push({ name, value: curr.amount, color, icon });
       }
       return acc;
     }, [] as any[]);
@@ -282,11 +283,12 @@ export const Transactions = () => {
       const cat = categories.find(c => c.id === curr.categoryId);
       const name = cat?.name || 'Sem categoria';
       const color = cat?.color || '#01bfa5';
+      const icon = cat?.icon;
       const existing = acc.find((item: any) => item.name === name);
       if (existing) {
         existing.value += curr.amount;
       } else {
-        acc.push({ name, value: curr.amount, color });
+        acc.push({ name, value: curr.amount, color, icon });
       }
       return acc;
     }, [] as any[]);
@@ -310,6 +312,7 @@ export const Transactions = () => {
           name: tag?.name || 'Sem tag',
           value,
           color: tag?.color || '#8b5cf6',
+          icon: tag?.icon || 'tag',
         };
       })
       .filter(item => item.value > 0)
@@ -333,6 +336,7 @@ export const Transactions = () => {
           name: tag?.name || 'Sem tag',
           value,
           color: tag?.color || '#01bfa5',
+          icon: tag?.icon || 'tag',
         };
       })
       .filter(item => item.value > 0)
@@ -2470,6 +2474,9 @@ export const Transactions = () => {
                           {section.data.map((item: any, i: number) => {
                             const percentage = section.total > 0 ? ((item.value / section.total) * 100).toFixed(2) : '0.00';
                             const avatarSize = superCompact ? '26px' : compact ? '32px' : '38px';
+                            const iconPx = superCompact ? 13 : compact ? 16 : 19;
+                            const fallbackIcon = section.key.includes('tags') ? Tag : FileText;
+                            const ItemIcon = (item.icon && iconMap[item.icon]) || fallbackIcon;
                             return (
                               <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: compact ? '10px' : '14px', minWidth: 0, flex: 1 }}>
@@ -2483,12 +2490,10 @@ export const Transactions = () => {
                                       alignItems: 'center',
                                       justifyContent: 'center',
                                       color: '#fff',
-                                      fontWeight: 'bold',
-                                      fontSize: superCompact ? '12px' : compact ? '13.5px' : '15px',
                                       flexShrink: 0,
                                     }}
                                   >
-                                    {item.name.charAt(0).toUpperCase()}
+                                    <ItemIcon size={iconPx} color="#ffffff" strokeWidth={2.2} />
                                   </div>
                                   <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
                                     <span
